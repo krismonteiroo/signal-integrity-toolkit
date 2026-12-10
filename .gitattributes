@@ -1,0 +1,8 @@
+# Normalize to LF in the repository so the Linux CI runners and the Windows
+# development machine agree on file content and on `ruff format --check`.
+* text=auto eol=lf
+
+# Touchstone datasets are text, but keep them byte-stable for reproducibility.
+*.s1p text eol=lf
+*.s2p text eol=lf
+*.s4p text eol=lf
