@@ -11,9 +11,9 @@ imports.
 
 | N | Files | Folder | Date | Description |
 |---|---|---|---|---|
-| — | — | — | — | — |
+| 01 | `01__generate_datasets.py`, `01_datasets.md`, `data/synthetic/*.s1p .s2p .s4p` | root, `data/synthetic/` | 2026-12-10 | Generator for the five synthetic Touchstone datasets, plus the documentation of their assumptions. The script rewrites the document from the same constants it feeds to the models, so the two cannot drift apart. |
 
-**Next free number: `01`**
+**Next free number: `02`**
 
 ## Unnumbered meta files
 
