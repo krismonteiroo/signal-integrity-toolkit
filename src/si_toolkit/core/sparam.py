@@ -276,17 +276,19 @@ class ParameterTrace:
     n: int
     frequency: FrequencyGrid
     values: ComplexArray
+    prefix: str = "S"
 
     @property
     def name(self) -> str:
         """Return the conventional name of this parameter, such as ``S21``.
 
-        Beyond nine ports the subscripts become ambiguous, so they are
-        separated by a comma, as ``S(10,1)``.
+        The prefix carries the mode for mixed-mode results, giving names like
+        ``Sdd21``. Beyond nine ports the subscripts become ambiguous, so they
+        are separated by a comma, as ``S(10,1)``.
         """
         if self.m <= _MAX_SINGLE_DIGIT_PORT and self.n <= _MAX_SINGLE_DIGIT_PORT:
-            return f"S{self.m}{self.n}"
-        return f"S({self.m},{self.n})"
+            return f"{self.prefix}{self.m}{self.n}"
+        return f"{self.prefix}({self.m},{self.n})"
 
     @property
     def is_reflection(self) -> bool:
