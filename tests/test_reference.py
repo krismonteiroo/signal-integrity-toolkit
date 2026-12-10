@@ -16,6 +16,7 @@ from si_toolkit.core.reference import (
     SPEED_OF_LIGHT,
     coupled_pair_network,
     propagation_constant,
+    shunt_stub_network,
     termination_network,
     uniform_line_network,
     uniform_line_s,
@@ -223,3 +224,59 @@ def test_uncoupled_pair_has_no_crosstalk() -> None:
     assert np.allclose(network.s[:, 1, 0], 0.0, atol=1e-15)
     assert np.allclose(network.s[:, 3, 0], 0.0, atol=1e-15)
     assert np.allclose(np.abs(network.s[:, 2, 0]), 1.0, atol=1e-12)
+
+
+# --------------------------------------------------------------- shunt stub
+
+
+def test_stub_forces_a_null_at_the_quarter_wave_frequency() -> None:
+    """An open stub a quarter wavelength long shorts the junction: vp / (4 l)."""
+    null_hz = 10e9
+    length = phase_velocity() / (4 * null_hz)
+    network = shunt_stub_network(
+        F_HZ, stub_length_m=length, eps_eff=EPS_EFF, tan_delta=0.02, conductor_loss=3.256e-5
+    )
+
+    magnitude = np.abs(network.s[:, 1, 0])
+
+    assert F_HZ[np.argmin(magnitude)] == pytest.approx(null_hz, rel=5e-3)
+    assert 20 * np.log10(np.min(magnitude)) < -20.0
+
+
+def test_a_lossless_stub_null_is_far_deeper_than_a_lossy_one() -> None:
+    """Loss is what makes a real null finite; without it the stub shorts completely."""
+    length = phase_velocity() / (4 * 10e9)
+    lossless = shunt_stub_network(F_HZ, stub_length_m=length, eps_eff=EPS_EFF)
+    lossy = shunt_stub_network(
+        F_HZ, stub_length_m=length, eps_eff=EPS_EFF, tan_delta=0.02, conductor_loss=3.256e-5
+    )
+
+    assert np.min(np.abs(lossless.s[:, 1, 0])) < np.min(np.abs(lossy.s[:, 1, 0]))
+
+
+def test_stub_reflects_everything_at_the_null() -> None:
+    """What does not pass must come back: the stub is a short circuit there."""
+    length = phase_velocity() / (4 * 10e9)
+    network = shunt_stub_network(F_HZ, stub_length_m=length, eps_eff=EPS_EFF)
+    null_index = int(np.argmin(np.abs(network.s[:, 1, 0])))
+
+    assert np.abs(network.s[null_index, 0, 0]) == pytest.approx(1.0, abs=1e-3)
+
+
+def test_stub_away_from_the_null_passes_nearly_everything() -> None:
+    """At low frequency the stub is an open circuit and does nothing."""
+    length = phase_velocity() / (4 * 10e9)
+    network = shunt_stub_network(F_HZ, stub_length_m=length, eps_eff=EPS_EFF)
+
+    assert np.abs(network.s[0, 1, 0]) == pytest.approx(1.0, abs=0.02)
+
+
+def test_stub_network_is_passive_and_reciprocal() -> None:
+    length = phase_velocity() / (4 * 10e9)
+    network = shunt_stub_network(
+        F_HZ, stub_length_m=length, eps_eff=EPS_EFF, tan_delta=0.02, conductor_loss=3.256e-5
+    )
+    row_power = np.sum(np.abs(network.s) ** 2, axis=2)
+
+    assert np.all(row_power <= 1.0 + 1e-12)
+    assert np.allclose(network.s[:, 1, 0], network.s[:, 0, 1])

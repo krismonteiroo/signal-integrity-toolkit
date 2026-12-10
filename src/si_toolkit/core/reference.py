@@ -79,6 +79,7 @@ __all__ = [
     "SPEED_OF_LIGHT",
     "coupled_pair_network",
     "propagation_constant",
+    "shunt_stub_network",
     "termination_network",
     "uniform_line_network",
     "uniform_line_s",
@@ -340,3 +341,76 @@ def _network(f_hz: FloatArray, s: ComplexArray, *, z_0: float, name: str) -> skr
     """Wrap an S-matrix and a frequency axis into a scikit-rf network."""
     frequency = skrf.Frequency.from_f(np.asarray(f_hz, dtype=np.float64), unit="hz")
     return skrf.Network(frequency=frequency, s=s, z0=z_0, name=name)
+
+
+def shunt_stub_network(
+    f_hz: FloatArray,
+    *,
+    stub_length_m: float,
+    eps_eff: float,
+    z_stub: float = 50.0,
+    z_0: float = 50.0,
+    tan_delta: float = 0.0,
+    conductor_loss: float = 0.0,
+    name: str = "shunt_stub",
+) -> skrf.Network:
+    r"""Build a two-port with an open-circuited stub shunted across the through path.
+
+    An open stub a quarter wavelength long presents a short circuit at its
+    junction, which forces the transmission to a null. That makes this the
+    reference case for behaviour near a null, where the magnitude collapses and
+    the phase, along with the group delay derived from it, stops carrying
+    information.
+
+    The open-circuited stub has input admittance
+
+    .. math:: Y_{in} = \frac{\tanh(\gamma l)}{Z_s}
+
+    and a shunt admittance :math:`y = Y_{in} Z_0` in an otherwise ideal
+    two-port gives
+
+    .. math:: S_{11} = \frac{-y}{2 + y}, \qquad S_{21} = \frac{2}{2 + y}
+
+    which are exact (Pozar, *Microwave Engineering*, ch. 4). The first null
+    falls at :math:`v_p / (4 l)`, and further nulls at every odd multiple.
+
+    Parameters
+    ----------
+    f_hz
+        Frequency axis in hertz.
+    stub_length_m
+        Physical length of the stub, in metres.
+    eps_eff
+        Effective relative permittivity of the stub.
+    z_stub
+        Characteristic impedance of the stub, in ohms.
+    z_0
+        Port reference impedance, in ohms.
+    tan_delta, conductor_loss
+        Loss parameters for the stub. Without loss the null is infinitely
+        deep; any loss at all makes it finite, as a real one is.
+    name
+        Network name.
+
+    Returns
+    -------
+    skrf.Network
+        A two-port network sampled on ``f_hz``.
+    """
+    gamma_l = (
+        propagation_constant(
+            f_hz, eps_eff=eps_eff, tan_delta=tan_delta, conductor_loss=conductor_loss
+        )
+        * stub_length_m
+    )
+    normalized = np.tanh(gamma_l) / z_stub * z_0
+
+    s11 = -normalized / (2.0 + normalized)
+    s21 = 2.0 / (2.0 + normalized)
+
+    s = np.empty((len(f_hz), 2, 2), dtype=np.complex128)
+    s[:, 0, 0] = s11
+    s[:, 1, 1] = s11
+    s[:, 1, 0] = s21
+    s[:, 0, 1] = s21
+    return _network(f_hz, s, z_0=z_0, name=name)

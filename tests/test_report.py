@@ -330,3 +330,46 @@ def test_figures_save_as_real_png_files(tmp_path: Path, lossy_line: NetworkFile)
     assert written.exists()
     assert written.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert written.stat().st_size > 10_000
+
+
+# -------------------------------------------- group delay near a null
+
+
+def test_ripple_dominated_by_a_null_is_qualified_not_hidden() -> None:
+    """Group delay goes wild at a transmission null; the summary must say so.
+
+    The headline ripple is still reported, because silently discarding points
+    is how a tool stops being trustworthy. Alongside it the summary gives the
+    ripple over the points that carry real signal, and names the difference.
+    """
+    network = load_network(DATA_DIR / "resonator_stub_10ghz.s2p")
+
+    path = summarize(network).paths[0]
+
+    assert path.group_delay_ripple_s is not None
+    assert path.group_delay_ripple_strong_s is not None
+    assert path.group_delay_ripple_strong_s < path.group_delay_ripple_s
+    assert path.group_delay_note is not None
+    assert "carries no usable information" in path.group_delay_note
+
+
+def test_a_clean_path_is_not_qualified(lossy_line: NetworkFile) -> None:
+    """A line with no null must not collect a warning it does not deserve."""
+    path = summarize(lossy_line).paths[0]
+
+    assert path.group_delay_note is None
+    assert path.group_delay_ripple_strong_s is None
+
+
+def test_the_qualified_ripple_reaches_the_printed_table() -> None:
+    network = load_network(DATA_DIR / "resonator_stub_10ghz.s2p")
+    rows = dict(worst_case_table(summarize(network)))
+
+    assert "where |S21| > -20 dB" in rows["Group delay, S21"]
+
+
+def test_the_qualified_ripple_reaches_the_json() -> None:
+    network = load_network(DATA_DIR / "resonator_stub_10ghz.s2p")
+    payload = summarize(network).to_dict()
+
+    assert payload["transmission"][0]["group_delay_ripple_strong_signal_ps"] is not None

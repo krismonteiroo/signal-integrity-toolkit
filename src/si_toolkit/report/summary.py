@@ -19,7 +19,12 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from si_toolkit.core.groupdelay import group_delay
-from si_toolkit.core.sparam import DEFAULT_DB_FLOOR, insertion_loss_db, return_loss_db
+from si_toolkit.core.sparam import (
+    DEFAULT_DB_FLOOR,
+    insertion_loss_db,
+    magnitude_db,
+    return_loss_db,
+)
 from si_toolkit.errors import AnalysisError
 
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
@@ -28,6 +33,20 @@ if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
 __all__ = ["NetworkSummary", "PathSummary", "PortSummary", "summarize", "worst_case_table"]
 
 _MAX_PORTS_TO_SUMMARIZE = 8
+
+_WEAK_TRANSMISSION_DB = -20.0
+"""Below this magnitude a transmission path is treated as carrying no signal.
+
+Phase, and therefore group delay, is meaningless where the magnitude is down in
+the noise. Twenty dB of transmission loss is a generous threshold: it keeps
+every point an engineer would actually read off the plot and excludes only the
+nulls.
+"""
+
+_RIPPLE_DOMINANCE = 2.0
+"""How much larger the full ripple must be than the strong-signal ripple to warn."""
+
+_MIN_POINTS_FOR_RIPPLE = 2
 
 
 @dataclass(frozen=True)
@@ -61,6 +80,7 @@ class PathSummary:
     worst_at_hz: float
     mean_group_delay_s: float | None
     group_delay_ripple_s: float | None
+    group_delay_ripple_strong_s: float | None
     group_delay_note: str | None
 
     def to_dict(self) -> dict[str, Any]:
@@ -80,6 +100,11 @@ class PathSummary:
                 None
                 if self.group_delay_ripple_s is None
                 else round(self.group_delay_ripple_s * 1e12, 4)
+            ),
+            "group_delay_ripple_strong_signal_ps": (
+                None
+                if self.group_delay_ripple_strong_s is None
+                else round(self.group_delay_ripple_strong_s * 1e12, 4)
             ),
             "group_delay_note": self.group_delay_note,
         }
@@ -207,7 +232,7 @@ def _summarize_path(network: NetworkFile, m: int, n: int) -> PathSummary:
     values = insertion_loss_db(network, output=m, input_port=n)
     worst_index = int(np.argmax(values))  # worst transmission is the largest loss
 
-    mean_delay, ripple, note = _delay_or_reason(network, m, n)
+    delay = _delay_or_reason(network, m, n)
 
     return PathSummary(
         output=m,
@@ -215,26 +240,70 @@ def _summarize_path(network: NetworkFile, m: int, n: int) -> PathSummary:
         insertion_loss_at_stop_db=float(values[-1]),
         worst_insertion_loss_db=float(values[worst_index]),
         worst_at_hz=float(network.frequency.hz[worst_index]),
-        mean_group_delay_s=mean_delay,
-        group_delay_ripple_s=ripple,
-        group_delay_note=note,
+        mean_group_delay_s=delay.mean_s,
+        group_delay_ripple_s=delay.ripple_s,
+        group_delay_ripple_strong_s=delay.ripple_strong_s,
+        group_delay_note=delay.note,
     )
 
 
-def _delay_or_reason(
-    network: NetworkFile, m: int, n: int
-) -> tuple[float | None, float | None, str | None]:
-    """Return the group delay, or ``None`` with the reason it could not be computed.
+@dataclass(frozen=True)
+class _DelaySummary:
+    """Group delay reduced for reporting, or the reason it is unavailable."""
+
+    mean_s: float | None = None
+    ripple_s: float | None = None
+    ripple_strong_s: float | None = None
+    note: str | None = None
+
+
+def _delay_or_reason(network: NetworkFile, m: int, n: int) -> _DelaySummary:
+    """Return the group delay, or the reason it could not be computed.
 
     A summary should not fail because one path of one file has a sweep too
-    coarse to resolve its phase. The reason is recorded in place of the number
-    so the report says what happened instead of quietly omitting a row.
+    coarse to resolve its phase, so the reason is recorded in place of the
+    number and the report says what happened.
+
+    Where the path has deep transmission nulls, the ripple over the whole sweep
+    is also qualified. Group delay is derived from phase, and phase carries no
+    information where there is no signal: at a null the delay swings by
+    nanoseconds and can even come out negative. Those points are not removed
+    from the reported figure, because quietly dropping data is how a tool
+    becomes untrustworthy. Instead the ripple over the points with real signal
+    is computed alongside it, and a note names both.
     """
     try:
         result = group_delay(network, m, n)
     except AnalysisError as exc:
-        return (None, None, str(exc))
-    return (result.mean_s, result.ripple_s, None)
+        return _DelaySummary(note=str(exc))
+
+    magnitude = magnitude_db(network.s(m, n))
+    strong = magnitude > _WEAK_TRANSMISSION_DB
+
+    if int(np.count_nonzero(strong)) < _MIN_POINTS_FOR_RIPPLE or bool(np.all(strong)):
+        return _DelaySummary(mean_s=result.mean_s, ripple_s=result.ripple_s)
+
+    strong_delays = result.seconds[strong]
+    ripple_strong = float(np.max(strong_delays) - np.min(strong_delays))
+
+    note = None
+    if result.ripple_s > _RIPPLE_DOMINANCE * ripple_strong:
+        weak_count = int(np.count_nonzero(~strong))
+        note = (
+            f"the {result.ripple_s * 1e12:.0f} ps of ripple is dominated by "
+            f"{weak_count} point(s) where |S{m}{n}| falls below "
+            f"{_WEAK_TRANSMISSION_DB:.0f} dB, at which phase carries no usable "
+            f"information and the delay derived from it is meaningless. Over the "
+            f"{int(np.count_nonzero(strong))} point(s) with real signal the ripple is "
+            f"{ripple_strong * 1e12:.0f} ps."
+        )
+
+    return _DelaySummary(
+        mean_s=result.mean_s,
+        ripple_s=result.ripple_s,
+        ripple_strong_s=ripple_strong,
+        note=note,
+    )
 
 
 def _format_return_loss(port: PortSummary) -> str:
@@ -292,12 +361,14 @@ def worst_case_table(summary: NetworkSummary) -> list[tuple[str, str]]:
         )
         if path.mean_group_delay_s is not None:
             ripple = (path.group_delay_ripple_s or 0.0) * 1e12
-            rows.append(
-                (
-                    f"Group delay, {name}",
-                    f"{path.mean_group_delay_s * 1e12:.3f} ps mean, {ripple:.3f} ps ripple",
+            mean_ps = round(path.mean_group_delay_s * 1e12, 3) + 0.0  # kill negative zero
+            text = f"{mean_ps:.3f} ps mean, {ripple:.3f} ps ripple"
+            if path.group_delay_note is not None and path.group_delay_ripple_strong_s is not None:
+                text += (
+                    f" ({path.group_delay_ripple_strong_s * 1e12:.0f} ps where "
+                    f"|{name}| > {_WEAK_TRANSMISSION_DB:.0f} dB)"
                 )
-            )
+            rows.append((f"Group delay, {name}", text))
         elif path.group_delay_note is not None:
             rows.append((f"Group delay, {name}", "not computed"))
 

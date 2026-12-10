@@ -25,6 +25,7 @@ DATASETS = [
     "line_lossy_10mm.s2p",
     "line_mismatched_50mm.s2p",
     "coupled_pair_30mm.s4p",
+    "resonator_stub_10ghz.s2p",
     "termination_60ohm.s1p",
 ]
 
@@ -45,6 +46,7 @@ def test_every_dataset_is_present_and_loads(filename: str) -> None:
         ("line_lossy_10mm.s2p", 2, 400, 20.0),
         ("line_mismatched_50mm.s2p", 2, 400, 20.0),
         ("coupled_pair_30mm.s4p", 4, 200, 20.0),
+        ("resonator_stub_10ghz.s2p", 2, 400, 20.0),
         ("termination_60ohm.s1p", 1, 400, 20.0),
     ],
 )
@@ -139,3 +141,29 @@ def test_termination_reflection_matches_the_documentation() -> None:
 
     assert reflection == pytest.approx(0.090909, abs=1e-6)
     assert -20 * np.log10(np.abs(reflection[0])) == pytest.approx(20.828, abs=1e-3)
+
+
+def test_resonator_stub_has_its_null_where_documented() -> None:
+    """Documented: a transmission null at 10 GHz, about 25 dB deep."""
+    network = load_network(DATA_DIR / "resonator_stub_10ghz.s2p")
+    magnitude = np.abs(network.s(2, 1))
+    null_index = int(np.argmin(magnitude))
+
+    assert network.frequency.hz[null_index] == pytest.approx(10e9, rel=5e-3)
+    assert 20 * np.log10(magnitude[null_index]) == pytest.approx(-25.0, abs=2.0)
+
+
+def test_resonator_stub_reflects_most_of_what_it_does_not_pass() -> None:
+    """Documented: about 0.5 dB of return loss at the null.
+
+    Not zero: the stub is lossy, so roughly a tenth of the incident power is
+    dissipated inside it at resonance rather than reflected. A lossless stub
+    would return all of it, which is asserted separately in test_reference.
+    """
+    network = load_network(DATA_DIR / "resonator_stub_10ghz.s2p")
+    null_index = int(np.argmin(np.abs(network.s(2, 1))))
+    reflected = np.abs(network.s(1, 1)[null_index])
+    transmitted = np.abs(network.s(2, 1)[null_index])
+
+    assert -20 * np.log10(reflected) == pytest.approx(0.5, abs=0.2)
+    assert reflected**2 + transmitted**2 == pytest.approx(0.9, abs=0.05)

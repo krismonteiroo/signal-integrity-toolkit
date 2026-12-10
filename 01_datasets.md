@@ -109,6 +109,25 @@ A symmetric coupled pair, 30 mm long. The four-port example, used for crosstalk 
 | Scd21 | zero: a symmetric pair does not convert between modes |
 | Group delay | 189.868 ps |
 
+## `resonator_stub_10ghz.s2p`
+
+An open-circuited quarter-wave stub shunted across a through path, which forces a deep transmission null at 10 GHz. This is the case that shows what group delay does where there is no signal: the phase stops carrying information and the delay derived from it swings wildly, and can even come out negative.
+
+**Assumptions**
+
+- Stub 3.950 mm long, a quarter wavelength at 10 GHz, of 50 ohm impedance.
+- The through path either side of the junction is ideal and lossless; only the stub has loss. This isolates the null from everything else.
+- Stub loss uses the same tangent and skin-effect coefficient as the lossy line. Without any loss the null would be infinitely deep.
+
+**Expected behaviour**
+
+| Quantity | Value |
+|---|---|
+| Transmission null | 10 GHz |
+| Depth of the null | about -25 dB |
+| Return loss at the null | about 0.5 dB: the stub reflects nearly everything, and dissipates the remaining tenth of the power in itself |
+| Group delay | meaningful away from the null, meaningless at it |
+
 ## `termination_60ohm.s1p`
 
 A one-port: a 60 ohm lumped termination measured in a 50 ohm system. The simplest possible return-loss case, constant with frequency.

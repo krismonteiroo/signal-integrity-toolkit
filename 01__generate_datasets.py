@@ -27,6 +27,7 @@ from si_toolkit.core.reference import (
     SPEED_OF_LIGHT,
     coupled_pair_network,
     propagation_constant,
+    shunt_stub_network,
     termination_network,
     uniform_line_network,
 )
@@ -123,6 +124,18 @@ def build_datasets() -> list[Dataset]:
         z_even=z_even,
         z_odd=z_odd,
         name="coupled_pair_30mm",
+    )
+
+    null_hz = 10e9
+    stub_length = vp / (4 * null_hz)
+    stub = shunt_stub_network(
+        F_TWO_PORT,
+        stub_length_m=stub_length,
+        eps_eff=EPS_EFF,
+        z_stub=REFERENCE_IMPEDANCE,
+        tan_delta=TAN_DELTA,
+        conductor_loss=CONDUCTOR_LOSS,
+        name="resonator_stub_10ghz",
     )
 
     load_z = 60.0
@@ -231,6 +244,38 @@ def build_datasets() -> list[Dataset]:
                 ("Scc21", "equal to the even-mode transmission coefficient"),
                 ("Scd21", "zero: a symmetric pair does not convert between modes"),
                 ("Group delay", f"{delay_ps(coupled_length):.3f} ps"),
+            ),
+        ),
+        Dataset(
+            filename="resonator_stub_10ghz.s2p",
+            network=stub,
+            purpose=(
+                "An open-circuited quarter-wave stub shunted across a through path, "
+                "which forces a deep transmission null at 10 GHz. This is the case "
+                "that shows what group delay does where there is no signal: the "
+                "phase stops carrying information and the delay derived from it "
+                "swings wildly, and can even come out negative."
+            ),
+            assumptions=(
+                f"Stub {stub_length * 1000:.3f} mm long, a quarter wavelength at "
+                f"{null_hz / 1e9:.0f} GHz, of {REFERENCE_IMPEDANCE:.0f} ohm impedance.",
+                "The through path either side of the junction is ideal and lossless; "
+                "only the stub has loss. This isolates the null from everything else.",
+                "Stub loss uses the same tangent and skin-effect coefficient as the "
+                "lossy line. Without any loss the null would be infinitely deep.",
+            ),
+            expectations=(
+                ("Transmission null", f"{null_hz / 1e9:.0f} GHz"),
+                ("Depth of the null", "about -25 dB"),
+                (
+                    "Return loss at the null",
+                    "about 0.5 dB: the stub reflects nearly everything, and "
+                    "dissipates the remaining tenth of the power in itself",
+                ),
+                (
+                    "Group delay",
+                    "meaningful away from the null, meaningless at it",
+                ),
             ),
         ),
         Dataset(
