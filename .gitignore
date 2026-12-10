@@ -28,8 +28,8 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Local validation data. Third-party measured Touchstone files (CMP-50 Rev2
-# and similar) kept on disk for checking the toolkit against real measurements:
-# sharp resonances, dense sweeps, magnitude/angle format. They are not ours to
-# redistribute, so they must never be committed or referenced by the README.
+# Local validation data: measured Touchstone files kept on disk for checking
+# the toolkit against real measurements rather than synthetic ones. Not ours to
+# redistribute. Never commit this directory and never reference it from the
+# documentation; the repository ships synthetic datasets only.
 data_examples/
