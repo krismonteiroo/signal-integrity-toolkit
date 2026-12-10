@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from si_toolkit.core.groupdelay import group_delay
-from si_toolkit.core.sparam import insertion_loss_db, return_loss_db
+from si_toolkit.core.sparam import DEFAULT_DB_FLOOR, insertion_loss_db, return_loss_db
 from si_toolkit.errors import AnalysisError
 
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
@@ -237,6 +237,21 @@ def _delay_or_reason(
     return (result.mean_s, result.ripple_s, None)
 
 
+def _format_return_loss(port: PortSummary) -> str:
+    """Render a return loss, naming the dB floor instead of printing it.
+
+    A port that does not reflect at all - exact in synthetic data, and produced
+    by some solvers - gives an S-parameter of zero, which the dB floor turns
+    into 300 dB. Printing that invites an engineer to read a real number where
+    there is none, so the floor is reported as what it means. The JSON export
+    keeps the numeric value, since a machine consumer can compare against the
+    documented floor.
+    """
+    if port.worst_return_loss_db >= -DEFAULT_DB_FLOOR:
+        return "no reflection at all (S-parameter is identically zero)"
+    return f"{port.worst_return_loss_db:.2f} dB at {port.worst_at_hz / 1e9:.3f} GHz"
+
+
 def worst_case_table(summary: NetworkSummary) -> list[tuple[str, str]]:
     """Return the summary as label and value pairs, for printing to a terminal.
 
@@ -261,7 +276,7 @@ def worst_case_table(summary: NetworkSummary) -> list[tuple[str, str]]:
         rows.append(
             (
                 f"Worst return loss, port {port.port}",
-                f"{port.worst_return_loss_db:.2f} dB at {port.worst_at_hz / 1e9:.3f} GHz",
+                _format_return_loss(port),
             )
         )
 
@@ -270,7 +285,9 @@ def worst_case_table(summary: NetworkSummary) -> list[tuple[str, str]]:
         rows.append(
             (
                 f"Insertion loss at {summary.stop_hz / 1e9:g} GHz, {name}",
-                f"{path.insertion_loss_at_stop_db:.3f} dB",
+                # Adding zero turns IEEE-754 negative zero into plain zero, so a
+                # lossless line reports "0.000 dB" rather than "-0.000 dB".
+                f"{round(path.insertion_loss_at_stop_db, 3) + 0.0:.3f} dB",
             )
         )
         if path.mean_group_delay_s is not None:
