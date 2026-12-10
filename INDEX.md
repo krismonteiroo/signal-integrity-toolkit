@@ -11,9 +11,10 @@ imports.
 
 | N | Files | Folder | Date | Description |
 |---|---|---|---|---|
-| 01 | `01__generate_datasets.py`, `01_datasets.md`, `data/synthetic/*.s1p .s2p .s4p` | root, `data/synthetic/` | 2026-12-10 | Generator for the five synthetic Touchstone datasets, plus the documentation of their assumptions. The script rewrites the document from the same constants it feeds to the models, so the two cannot drift apart. |
+| 01 | `01__generate_datasets.py`, `01_datasets.md`, `data/synthetic/*.s1p .s2p .s4p` | root, `data/synthetic/` | 2026-12-10 | Generator for the six synthetic Touchstone datasets, plus the documentation of their assumptions. The script rewrites the document from the same constants it feeds to the models, so the two cannot drift apart. |
+| 02 | `02__generate_docs_figures.py`, `docs/images/*.png` | root, `docs/images/` | 2026-12-10 | Generates the six example figures used by `README.md`, from the shipped datasets through the public API, so the documentation cannot show a plot the library does not produce. |
 
-**Next free number: `02`**
+**Next free number: `03`**
 
 ## Unnumbered meta files
 

@@ -4,6 +4,57 @@ Session continuation log. Newest entries at the top.
 
 ---
 
+## 2026-12-10 — Stages 3 to 9: the toolkit is complete
+
+**Status:** all ten stages done. 288 tests passing, ruff and mypy --strict
+clean. **Nothing pushed to any remote**, and the remote repository does not
+exist.
+
+**What was built.** S-parameter analysis with return loss, insertion loss and
+mismatch loss kept structurally distinct; group delay with an explicit
+undersampling guard; network comparison that refuses to resample without being
+asked; mixed-mode conversion; plots, CSV/JSON exporters and summaries; and the
+`si-tool` command line with analyze, compare, plot and report.
+
+**The design rule that shaped everything:** refuse rather than guess. Files on
+different grids, sweeps too coarse to resolve their own phase, files with no
+option line, networks with different reference impedances — each of these
+produces a plausible and wrong answer if handled silently, so each is an error
+with a sentence explaining it.
+
+**Validation against real measurements (local only).** The toolkit was run
+against measured Touchstone files held outside the repository. All 42 loaded
+and summarized without a crash, and all 21 measurement/reference pairs compared
+once interpolation was requested. Agreement was physically sensible: plain thru
+lines 0.3-0.6 dB rms, resonators and vias 1.4-4 dB.
+
+That exercise found a real defect. One file reported 471 ps of mean group delay
+with 8875 ps of ripple, and every large excursion - including negative delays -
+sat at a transmission null below -27 dB, where phase carries no information.
+29 of the 42 files had the same problem. The summary now reports the full
+ripple *and* the ripple over the points with real signal, naming the
+difference. The headline number is never silently cleaned up.
+
+To test that on shippable data, `reference.py` gained an open-circuited stub
+model and the datasets gained `resonator_stub_10ghz.s2p`, a synthetic analogue
+of a measured resonator.
+
+**Third-party data.** A `data_examples/` directory of measured files appeared
+in the working tree mid-session and was swept into one commit by `git add -A`.
+Kris chose a removal commit over a history rewrite, so the files are untracked
+and ignored but **remain reachable in commit 69fe6f4**. The history must be
+cleaned before this repository is made public. These files are never referenced
+from the README or any shipped documentation, by his instruction.
+
+**Still open.** The CI workflow is configured but has never executed, because
+there is no remote. It must not be described as passing until it has run.
+
+**How to resume.** Everything is in place for review and, when authorized,
+publication. The outstanding decisions are: whether to clean the history, and
+whether to push to `krismonteiroo/signal-integrity-toolkit`.
+
+---
+
 ## 2026-12-10 — Stages 1 and 2: reader and datasets
 
 **Status:** Stages 0-2 complete, 91 tests passing, ruff and mypy --strict

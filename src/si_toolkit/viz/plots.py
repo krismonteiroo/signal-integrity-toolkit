@@ -283,7 +283,7 @@ def plot_comparison(comparison: Comparison, *, title: str | None = None) -> Figu
     return figure
 
 
-def save_figure(figure: Figure, path: str | Path) -> Path:
+def save_figure(figure: Figure, path: str | Path, *, dpi: float | None = None) -> Path:
     """Write a figure to disk as PNG, creating the parent directory if needed.
 
     Parameters
@@ -292,6 +292,9 @@ def save_figure(figure: Figure, path: str | Path) -> Path:
         The figure to write.
     path
         Destination path. The format follows the file extension.
+    dpi
+        Resolution override for this file only, leaving the figure untouched.
+        Useful for writing a smaller copy for the web than for a report.
 
     Returns
     -------
@@ -300,5 +303,5 @@ def save_figure(figure: Figure, path: str | Path) -> Path:
     """
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    figure.savefig(destination, bbox_inches="tight")
+    figure.savefig(destination, bbox_inches="tight", dpi=dpi)
     return destination
