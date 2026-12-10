@@ -11,7 +11,11 @@ files, and regenerates ``01_datasets.md`` so the documented assumptions and the
 data can never drift apart.
 
 Everything here is deterministic: no random numbers are involved, so rerunning
-the script reproduces the files byte for byte.
+the script reproduces identical content. Line endings are the one thing that
+varies, because scikit-rf writes the files in text mode and so emits CRLF on
+Windows and LF on Linux; ``.gitattributes`` declares these files ``eol=lf``, so
+git stores and checks out the same bytes either way and a regenerated file
+hashes identically to the committed one.
 """
 
 from __future__ import annotations
