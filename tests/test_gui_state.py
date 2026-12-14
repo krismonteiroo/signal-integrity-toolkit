@@ -351,3 +351,52 @@ def test_comparing_a_mixed_mode_parameter_is_declined_with_guidance() -> None:
     assert not outcome.ok
     assert outcome.error is not None
     assert "mixed-mode" in outcome.error
+
+
+# ----------------------------------------------- the launcher's first run
+
+
+def test_the_first_run_prompt_is_disarmed(tmp_path: Path) -> None:
+    """Without this, Streamlit waits on an Email: prompt and never serves.
+
+    Verified against Streamlit 1.68: the welcome prompt blocks startup
+    entirely, so the port never opens and the command looks like it hung.
+    """
+    from si_toolkit.gui.launch import ensure_no_first_run_prompt
+
+    target = tmp_path / ".streamlit" / "credentials.toml"
+
+    assert ensure_no_first_run_prompt(target) is True
+    assert target.exists()
+    assert 'email = ""' in target.read_text(encoding="utf-8")
+
+
+def test_an_existing_credentials_file_is_left_alone(tmp_path: Path) -> None:
+    """The user's own Streamlit settings must not be overwritten."""
+    from si_toolkit.gui.launch import ensure_no_first_run_prompt
+
+    target = tmp_path / ".streamlit" / "credentials.toml"
+    target.parent.mkdir(parents=True)
+    target.write_text('[general]\nemail = "someone@example.com"\n', encoding="utf-8")
+
+    assert ensure_no_first_run_prompt(target) is False
+    assert "someone@example.com" in target.read_text(encoding="utf-8")
+
+
+def test_an_unwritable_location_is_not_fatal(tmp_path: Path) -> None:
+    """Failing to write the file is worth a prompt, not a crash."""
+    from si_toolkit.gui.launch import ensure_no_first_run_prompt
+
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+
+    assert ensure_no_first_run_prompt(blocker / "credentials.toml") is False
+
+
+def test_the_credentials_path_is_the_one_streamlit_reads() -> None:
+    from si_toolkit.gui.launch import credentials_path
+
+    path = credentials_path()
+
+    assert path.name == "credentials.toml"
+    assert path.parent.name == ".streamlit"
