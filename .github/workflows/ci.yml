@@ -25,10 +25,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
 
-      - name: Install the package with development dependencies
+      - name: Install the package with development and GUI dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python -m pip install -e ".[dev,gui]"
 
       - name: Lint (ruff)
         run: ruff check .
@@ -41,5 +41,47 @@ jobs:
 
       - name: Tests (pytest)
         run: pytest
+        env:
+          MPLBACKEND: Agg
+
+  core-without-gui:
+    name: Core works without the GUI extra
+    runs-on: ubuntu-latest
+
+    # The browser interface is optional, and this job is what keeps that true.
+    # Installing without the extra and running the suite with the gui tests
+    # deselected proves the library and the command line never reach for
+    # Streamlit, which is easy to break by adding one import in the wrong file.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install without the GUI extra
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Confirm Streamlit really is absent
+        run: |
+          python - <<'PY'
+          import importlib.util
+          import sys
+
+          if importlib.util.find_spec("streamlit") is not None:
+              sys.exit("Streamlit is installed; this job cannot prove anything.")
+          print("Streamlit is absent, as intended.")
+          PY
+
+      - name: Import the library and run the command line
+        run: |
+          python -c "import si_toolkit; print(si_toolkit.__version__)"
+          si-tool analyze data/synthetic/line_lossy_10mm.s2p
+
+      - name: Tests, excluding the ones that need the GUI
+        run: pytest -m "not gui"
         env:
           MPLBACKEND: Agg

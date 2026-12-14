@@ -9,6 +9,7 @@ si-tool analyze measurement.s2p
 si-tool compare reference.s2p measured.s2p --interpolate
 si-tool plot channel.s4p --parameter Sdd21
 si-tool report measurement.s2p --output-dir out
+si-tool-gui                                  # browser interface
 ```
 
 [![CI](https://github.com/krismonteiroo/signal-integrity-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/krismonteiroo/signal-integrity-toolkit/actions/workflows/ci.yml)
@@ -149,6 +150,8 @@ flowchart TD
 
     V --> CLI[cli<br/>si-tool]
     R --> CLI
+    V --> G[gui.state + gui.app<br/>si-tool-gui]
+    R --> G
 
     REF[core.reference<br/>analytical networks] -.generates.-> D[data/synthetic]
     D -.validates.-> SP
@@ -159,11 +162,13 @@ flowchart TD
     style D fill:#eef,stroke:#88a
 ```
 
-The organizing rule: **numerics never import matplotlib, and the CLI never does
-arithmetic.** Every analysis takes arrays or domain objects and returns the
-same, which is what lets them be validated against closed-form expressions with
-no display attached. `core.reference` builds networks whose answers are known
-analytically; those are the yardstick the analyses are measured against.
+The organizing rule: **numerics never import matplotlib, and no front end does
+arithmetic.** The command line and the browser are two adapters over one core;
+neither computes anything the other does not. Every analysis takes arrays or
+domain objects and returns the same, which is what lets them be validated
+against closed-form expressions with no display attached. `core.reference`
+builds networks whose answers are known analytically; those are the yardstick
+the analyses are measured against.
 
 ## Installation
 
@@ -177,11 +182,14 @@ python -m venv .venv
 .venv\Scripts\activate          # Windows
 # source .venv/bin/activate     # Linux / macOS
 
-pip install -e ".[dev]"
+pip install -e ".[dev]"          # library, CLI and the test tooling
+pip install -e ".[dev,gui]"      # ...and the browser interface
 ```
 
 Dependencies: scikit-rf, NumPy, SciPy, pandas, Matplotlib. Development adds
-pytest, Ruff and MyPy.
+pytest, Ruff and MyPy. The browser interface adds Streamlit and is **optional**:
+installing without `[gui]` gives you the full library and command line, and CI
+has a dedicated job that proves it.
 
 ## CLI usage
 
@@ -254,10 +262,54 @@ A mixed-mode parameter name triggers the conversion automatically.
 
 ```bash
 si-tool report measurement.s2p --output-dir out
+si-tool-gui                                  # browser interface
 ```
 
 Writes `summary.json`, `sparameters.csv` and the standard plots into
 `out/<label>/`.
+
+## Browser interface
+
+```bash
+pip install -e ".[gui]"
+si-tool-gui
+```
+
+Opens a local page with the same analyses the command line performs, and the
+same refusals. It is an adapter: `gui/state.py` holds the logic and imports no
+Streamlit, `gui/app.py` holds the widgets and does no arithmetic. Nothing in
+the browser computes a number the core does not already produce.
+
+**Sidebar** — load the shipped synthetic datasets, or upload your own files.
+An upload is staged to a temporary file keeping its original name and read
+through exactly the same path as any other file, because the extension is what
+declares the port count and the text is what reveals a missing option line. The
+browser gets no weaker validation than the terminal, and a malformed file shows
+the reader's own sentence rather than a traceback.
+
+**Analyze** — the worst-case table, the conventions beside it, and
+magnitude, phase or group-delay charts. The parameter list is built from the
+port count actually present, so a one-port offers only `S11` and a four-port
+also offers `Sdd21` and `Scd21`. Choosing a mixed-mode name performs the
+conversion; the port pairing is editable, because it cannot be inferred.
+
+**Frequency band** — the slider narrows *the analysis*, not just the view, so a
+worst case read off the page is the worst case in that band. Reading a number
+off a zoomed plot and reporting it as a band figure is a routine way to be
+wrong, and making the band part of the computation closes the gap.
+
+**Compare** — files on different grids produce the refusal and a checkbox
+offering to resample onto the coarsest shared axis. Nothing is interpolated
+until that box is ticked, and the result says so once it has been.
+
+**Export** — CSV, JSON and a zipped report, written by the same functions
+`si-tool report` uses, so a file downloaded here is identical to one produced
+from the terminal.
+
+Tested headlessly with `streamlit.testing.v1.AppTest`, which drives the real
+widgets in-process: 30 tests covering the wiring, the refusals and the awkward
+inputs. No screenshots are included in this README because none have been
+taken; run `si-tool-gui` to see it.
 
 ## Example outputs
 
@@ -338,10 +390,11 @@ documentation cannot drift from the data.
 ## Testing
 
 ```bash
-pytest            # 288 tests
-ruff check .      # lint
-ruff format .     # format
-mypy              # strict type checking
+pytest                 # 350 tests
+pytest -m "not gui"    # 320, the suite without the optional browser interface
+ruff check .           # lint
+ruff format .          # format
+mypy                   # strict type checking
 ```
 
 The suite is built to avoid two failure modes common in numerical code.
@@ -394,8 +447,10 @@ assertion is against those closed forms; scikit-rf is only the second opinion.
   IEEE Std 370-2020, reported as part of `analyze`.
 - Channel operating margin or a simpler eye-opening estimate.
 - Impedance and admittance views, and a Smith chart.
-- Band-limited analysis (`--band 1GHz,10GHz`) so worst cases can be quoted over
-  the band that matters rather than the whole sweep.
+- Band-limited analysis on the command line (`--band 1GHz,10GHz`). The browser
+  interface already has it; the terminal still quotes the whole sweep.
+- Editable per-file labels in the browser, for comparing two files that happen
+  to share a name. Labels currently come from the file name.
 
 ## References
 

@@ -19,7 +19,7 @@ import pytest
 
 from si_toolkit import __version__
 from si_toolkit.cli.main import build_parser, main
-from si_toolkit.cli.parsing import ArgumentError, ParameterSpec, parse_pairs, parse_parameter
+from si_toolkit.parsing import ArgumentError, ParameterSpec, parse_pairs, parse_parameter
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "synthetic"
 IDEAL = str(DATA_DIR / "line_ideal_10mm.s2p")

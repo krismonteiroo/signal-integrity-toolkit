@@ -42,8 +42,8 @@ if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
     import argparse
     from typing import TextIO
 
-    from si_toolkit.cli.parsing import ParameterSpec
     from si_toolkit.core.models import NetworkFile
+    from si_toolkit.parsing import ParameterSpec
 
 __all__ = ["run_analyze", "run_compare", "run_plot", "run_report"]
 

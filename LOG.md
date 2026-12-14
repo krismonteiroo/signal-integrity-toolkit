@@ -4,6 +4,55 @@ Session continuation log. Newest entries at the top.
 
 ---
 
+## 2026-12-14 — Stages 10 to 16: the browser interface
+
+**Status:** GUI complete. 350 tests passing (320 of them without the optional
+extra installed), ruff and mypy --strict clean. Still nothing pushed, and the
+remote still does not exist.
+
+**Shape.** Streamlit, in the same repository behind an optional `[gui]` extra,
+launched by `si-tool-gui`. The package is split so the logic is testable
+without a page: `gui/state.py` imports no Streamlit at all, and `gui/app.py`
+holds only widgets. That is what let 32 of the GUI tests be ordinary pytest
+functions rather than page-driving ones.
+
+**The rules hold in the browser too, from the same code.** Uploaded files are
+staged to a temporary file keeping their original name and read through the
+normal loader, because the extension carries the port count and the text
+carries the option line; an upload therefore gets exactly the validation a
+path does. Mismatched grids produce the refusal plus a checkbox, and nothing
+resamples until it is ticked.
+
+**One thing the browser does that the terminal does not yet:** the frequency
+band slider narrows the analysis rather than the view, so a worst case read off
+the page is the worst case in that band. Reading a figure off a zoomed plot and
+quoting it as a band number is a routine way to be wrong. The CLI still quotes
+the whole sweep; that is now a listed future improvement.
+
+**Structural change.** `cli/parsing.py` moved to `si_toolkit/parsing.py`, since
+both front ends need it: the terminal parses what was typed, the browser builds
+the same objects from dropdowns and renders their labels.
+
+**Two defects the work surfaced.** `use_container_width` is deprecated in
+Streamlit past 2025-12-31 and was replaced with `width="stretch"`. And
+`st.pyplot` is exposed to AppTest as an *Image* element, not a `pyplot` one,
+which five tests found by failing.
+
+**CI gained a second job.** `core-without-gui` installs without the extra,
+asserts Streamlit is genuinely absent, runs the library and the CLI, and runs
+the suite with the gui tests deselected. Without it, one stray import would
+quietly make the browser dependency mandatory.
+
+**Not done.** Per-file editable labels in the sidebar; labels come from file
+names. No screenshots in the README, because none have been taken and
+fabricating them is not acceptable.
+
+**Still open, unchanged.** CI has never executed. The history still carries
+`data_examples/` in commit 69fe6f4 and must be cleaned before any push.
+Nothing is published.
+
+---
+
 ## 2026-12-10 — Stages 3 to 9: the toolkit is complete
 
 **Status:** all ten stages done. 288 tests passing, ruff and mypy --strict

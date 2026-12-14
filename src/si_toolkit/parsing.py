@@ -1,8 +1,10 @@
-"""Turning command-line text into the toolkit's domain types.
+"""Turning user-supplied text into the toolkit's domain types.
 
-Kept apart from the commands so that parsing an argument can be tested without
-running one, and so a malformed argument produces a sentence about that
-argument rather than a traceback from somewhere inside an analysis.
+Lives at package level rather than inside a front end because both of them
+need it: the command line parses what was typed, and the browser interface
+builds the same objects from its dropdowns and renders their labels. Keeping it
+apart from either also means a malformed value produces a sentence about that
+value rather than a traceback from somewhere inside an analysis.
 
 Parameter names follow what engineers type: ``S21``, ``s11``, ``Sdd21`` for the
 differential response, and ``S(10,1)`` or ``S10,1`` when a port number reaches

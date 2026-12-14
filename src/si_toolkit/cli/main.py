@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING
 
 from si_toolkit import __version__
 from si_toolkit.cli.commands import run_analyze, run_compare, run_plot, run_report
-from si_toolkit.cli.parsing import ArgumentError, ParameterSpec, parse_pairs, parse_parameter
 from si_toolkit.errors import SIToolkitError
+from si_toolkit.parsing import ArgumentError, ParameterSpec, parse_pairs, parse_parameter
 
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
     from collections.abc import Sequence

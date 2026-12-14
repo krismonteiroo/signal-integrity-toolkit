@@ -1,0 +1,341 @@
+"""Logic behind the browser interface, with no Streamlit in it.
+
+Nothing in this module imports Streamlit, touches session state, or renders
+anything. It turns the things a user does — open a file, choose a parameter,
+narrow the band, ask for a comparison — into calls on the tested core, and
+turns whatever comes back, including failures, into values a page can display.
+
+That boundary is the point. A GUI whose behaviour lives inside callbacks can
+only be tested by driving the GUI; this one can be tested by calling
+functions. It also means the rules the command line enforces are enforced here
+too, from the same code: a mismatched frequency grid is refused in the browser
+for exactly the reason it is refused in the terminal.
+
+Failures are returned, not raised. A page that renders a list of files cannot
+abort because the third one is malformed, so loading yields an outcome
+carrying either a network or the sentence explaining why there isn't one.
+"""
+
+from __future__ import annotations
+
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
+import skrf
+
+from si_toolkit.core.compare import Comparison, compare
+from si_toolkit.core.groupdelay import GroupDelayResult, group_delay
+from si_toolkit.core.mixedmode import to_mixed_mode
+from si_toolkit.core.models import NetworkFile
+from si_toolkit.core.sparam import ParameterTrace, trace
+from si_toolkit.errors import AnalysisError, IncompatibleGridError, SIToolkitError
+from si_toolkit.io.loader import load_network
+from si_toolkit.parsing import ParameterSpec
+from si_toolkit.report.summary import NetworkSummary, summarize
+
+if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
+    from collections.abc import Sequence
+
+__all__ = [
+    "ComparisonOutcome",
+    "LoadOutcome",
+    "available_parameters",
+    "band_limited",
+    "build_traces",
+    "compare_networks",
+    "default_pairs",
+    "delay_outcome",
+    "describe",
+    "load_bytes",
+    "load_path",
+    "sample_datasets",
+    "summarize_network",
+]
+
+_MIN_BAND_POINTS = 2
+_SAMPLE_DIR = Path(__file__).resolve().parents[3] / "data" / "synthetic"
+
+
+@dataclass(frozen=True)
+class LoadOutcome:
+    """The result of trying to open one file.
+
+    Parameters
+    ----------
+    name
+        The file name as the user knows it, present whether or not it loaded.
+    network
+        The network, or ``None`` if it could not be read.
+    error
+        The sentence explaining the failure, or ``None`` on success.
+    """
+
+    name: str
+    network: NetworkFile | None = None
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        """Return whether the file loaded."""
+        return self.network is not None
+
+
+@dataclass(frozen=True)
+class ComparisonOutcome:
+    """The result of trying to compare several networks.
+
+    Carries a third state the command line does not need: a comparison that
+    *would* work if the user agreed to interpolate. The page uses it to offer
+    that choice instead of simply refusing.
+    """
+
+    comparison: Comparison | None = None
+    error: str | None = None
+    needs_interpolation: bool = False
+
+    @property
+    def ok(self) -> bool:
+        """Return whether a comparison was produced."""
+        return self.comparison is not None
+
+
+def sample_datasets() -> list[Path]:
+    """Return the synthetic datasets shipped with the project, if present.
+
+    These let the interface be useful the moment it opens, with no file to
+    hand. The list is empty when the package is installed without the
+    repository around it, which the page handles by saying so.
+    """
+    if not _SAMPLE_DIR.is_dir():
+        return []
+    return sorted(path for path in _SAMPLE_DIR.iterdir() if path.suffix.lower().startswith(".s"))
+
+
+def load_path(path: str | Path, *, label: str | None = None) -> LoadOutcome:
+    """Open a Touchstone file from disk, returning the failure instead of raising."""
+    name = Path(path).name
+    try:
+        return LoadOutcome(name=name, network=load_network(path, label=label))
+    except SIToolkitError as exc:
+        return LoadOutcome(name=name, error=str(exc))
+
+
+def load_bytes(name: str, data: bytes, *, label: str | None = None) -> LoadOutcome:
+    """Open a Touchstone file the user uploaded.
+
+    The reader works on paths rather than buffers, deliberately: it inspects
+    the extension to learn the port count, and re-reads the text to detect the
+    option line and records the parser discarded. None of that is possible
+    from an in-memory stream alone, so the upload is written to a temporary
+    file keeping its original name, and read back through exactly the same
+    path as any other file. The browser gets no weaker validation than the
+    command line.
+
+    Parameters
+    ----------
+    name
+        Original file name. Its extension is what determines the port count,
+        so it has to be preserved.
+    data
+        Raw bytes of the file.
+    label
+        Label for plots and reports. Defaults to the file stem.
+
+    Returns
+    -------
+    LoadOutcome
+        The network, or the sentence explaining why there isn't one.
+    """
+    with tempfile.TemporaryDirectory() as folder:
+        staged = Path(folder) / Path(name).name
+        try:
+            staged.write_bytes(data)
+        except OSError as exc:  # pragma: no cover - filesystem failure
+            return LoadOutcome(name=name, error=f"could not stage {name}: {exc}")
+        outcome = load_path(staged, label=label or Path(name).stem)
+
+    # The temporary file is gone by now, so repoint the network at the name the
+    # user recognizes rather than a path under /tmp that no longer exists.
+    if outcome.network is not None:
+        restored = NetworkFile(
+            network=outcome.network.network,
+            path=Path(name),
+            label=outcome.network.label,
+        )
+        return LoadOutcome(name=name, network=restored)
+    return outcome
+
+
+def describe(network: NetworkFile) -> dict[str, str]:
+    """Return a short description of a network, for a file list."""
+    frequency = network.frequency
+    return {
+        "Label": network.label,
+        "Ports": str(network.n_ports),
+        "Points": str(frequency.n_points),
+        "Start": f"{frequency.start_hz / 1e9:g} GHz",
+        "Stop": f"{frequency.stop_hz / 1e9:g} GHz",
+        "Spacing": "uniform" if frequency.is_uniform else "non-uniform",
+        "Z0": f"{network.reference_impedance.flat[0].real:g} ohm",
+    }
+
+
+def available_parameters(network: NetworkFile) -> list[ParameterSpec]:
+    """Return every parameter this network can offer, in a sensible order.
+
+    Reflections first, then transmissions, then the mixed-mode parameters when
+    the port count is even. Listing what the file actually has avoids the
+    commonest GUI failure, which is offering a control that errors when used.
+    """
+    ports = range(1, network.n_ports + 1)
+    specs = [ParameterSpec(m, m) for m in ports]
+    specs += [ParameterSpec(m, n) for n in ports for m in ports if m != n]
+
+    if network.n_ports >= _MIN_BAND_POINTS and network.n_ports % 2 == 0:
+        pairs = range(1, network.n_ports // 2 + 1)
+        for mode in ("dd", "cc", "cd", "dc"):
+            specs += [ParameterSpec(m, n, mode) for n in pairs for m in pairs]
+    return specs
+
+
+def default_pairs(network: NetworkFile) -> list[tuple[int, int]]:
+    """Return the default differential pairing: consecutive ports."""
+    return [(i, i + 1) for i in range(1, network.n_ports, 2)]
+
+
+def band_limited(network: NetworkFile, low_hz: float, high_hz: float) -> NetworkFile:
+    """Return the network restricted to a frequency band.
+
+    This narrows the data itself, not merely the view, so a worst case quoted
+    afterwards is the worst case *in that band*. Reading a number off a zoomed
+    plot and reporting it as a band figure is a common way to be wrong; making
+    the band part of the analysis removes the gap.
+
+    Parameters
+    ----------
+    network
+        The network to restrict.
+    low_hz, high_hz
+        Inclusive band edges in hertz.
+
+    Returns
+    -------
+    NetworkFile
+        A new network holding only the points inside the band. The original is
+        returned unchanged when the band already covers it.
+
+    Raises
+    ------
+    AnalysisError
+        If fewer than two points fall inside the band.
+    """
+    frequency = network.frequency
+    inside = (frequency.hz >= low_hz) & (frequency.hz <= high_hz)
+    kept = int(np.count_nonzero(inside))
+
+    if kept == frequency.n_points:
+        return network
+    if kept < _MIN_BAND_POINTS:
+        msg = (
+            f"{low_hz / 1e9:g} to {high_hz / 1e9:g} GHz contains {kept} point(s) of "
+            f"'{network.label}', which needs at least {_MIN_BAND_POINTS} to analyse"
+        )
+        raise AnalysisError(msg)
+
+    sliced = skrf.Network(
+        frequency=skrf.Frequency.from_f(frequency.hz[inside], unit="hz"),
+        s=network.s_matrix[inside],
+        z0=network.reference_impedance[inside],
+        name=network.label,
+    )
+    return NetworkFile(network=sliced, path=network.path, label=network.label)
+
+
+def summarize_network(network: NetworkFile) -> NetworkSummary:
+    """Return the same summary the command line prints."""
+    return summarize(network)
+
+
+def build_traces(
+    network: NetworkFile,
+    specs: Sequence[ParameterSpec],
+    *,
+    pairs: Sequence[tuple[int, int]] | None = None,
+) -> list[ParameterTrace]:
+    """Turn chosen parameters into traces, converting to mixed-mode as needed.
+
+    The conversion happens once even when several mixed-mode parameters are
+    requested, which matters on a page that redraws on every interaction.
+
+    Raises
+    ------
+    AnalysisError
+        If a mixed-mode parameter is asked of a network that cannot provide
+        one, or the pairing is invalid.
+    PortIndexError
+        If a parameter names a port or pair the network does not have.
+    """
+    traces: list[ParameterTrace] = []
+    mixed = None
+
+    for spec in specs:
+        if spec.mode is None:
+            traces.append(trace(network, spec.m, spec.n))
+            continue
+        if mixed is None:
+            mixed = to_mixed_mode(network, pairs=pairs)
+        traces.append(mixed.trace(spec.mode, spec.m, spec.n))
+    return traces
+
+
+def delay_outcome(
+    network: NetworkFile, spec: ParameterSpec, *, strict: bool = True
+) -> tuple[GroupDelayResult | None, str | None]:
+    """Return the group delay of one parameter, or the reason there isn't one.
+
+    Mixed-mode parameters are refused: the conversion produces a set of
+    parameters rather than a network, and group delay is defined here on a
+    network's S-parameter.
+    """
+    if spec.mode is not None:
+        return (None, f"group delay is not available for {spec.label}")
+    try:
+        return (group_delay(network, spec.m, spec.n, strict=strict), None)
+    except SIToolkitError as exc:
+        return (None, str(exc))
+
+
+def compare_networks(
+    networks: Sequence[NetworkFile],
+    spec: ParameterSpec,
+    *,
+    interpolate: bool = False,
+) -> ComparisonOutcome:
+    """Compare one parameter across networks, reporting what blocked it.
+
+    When the only obstacle is that the grids differ, the outcome says so
+    through ``needs_interpolation`` so the page can offer the choice rather
+    than just refusing. Nothing is resampled unless ``interpolate`` is true,
+    which is the same rule the command line applies.
+    """
+    if spec.mode is not None:
+        return ComparisonOutcome(
+            error=(
+                f"comparison works on single-ended parameters; {spec.label} is "
+                f"mixed-mode. Compare the single-ended parameters, or view the "
+                f"mixed-mode response one file at a time."
+            )
+        )
+
+    try:
+        result = compare(networks, spec.m, spec.n, interpolate=interpolate)
+    except SIToolkitError as exc:
+        blocked_on_grids = isinstance(exc, IncompatibleGridError) and not interpolate
+        return ComparisonOutcome(
+            error=str(exc),
+            needs_interpolation=blocked_on_grids and "do not overlap" not in str(exc),
+        )
+    return ComparisonOutcome(comparison=result)

@@ -28,6 +28,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+gui = [
+    # Browser interface. Kept optional so the library and CLI stay light: a
+    # user who only wants to import si_toolkit never pulls this in.
+    "streamlit>=1.28",
+]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
@@ -37,6 +42,7 @@ dev = [
 
 [project.scripts]
 si-tool = "si_toolkit.cli.main:main"
+si-tool-gui = "si_toolkit.gui.launch:main"
 
 [project.urls]
 Repository = "https://github.com/krismonteiroo/signal-integrity-toolkit"
@@ -95,8 +101,16 @@ pretty = true
 module = ["skrf.*"]
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+# Streamlit is an optional extra; it must not break type checking when absent.
+module = ["streamlit.*"]
+ignore_missing_imports = true
+
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+markers = [
+    "gui: needs the optional [gui] extra; deselect with -m 'not gui' to prove the core stands alone",
+]
 filterwarnings = ["error::DeprecationWarning:si_toolkit.*"]

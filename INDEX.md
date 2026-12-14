@@ -24,3 +24,7 @@ imports.
 | `LOG.md` | session continuation log |
 | `README.md` | project documentation (public-facing) |
 | `REFERENCES.md` | signal/power integrity literature backing each formula |
+
+The browser interface lives in `src/si_toolkit/gui/` and is installed by the
+optional `[gui]` extra; like the rest of the package source it uses ordinary
+module names rather than the work-unit numbering.
