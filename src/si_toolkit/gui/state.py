@@ -28,6 +28,7 @@ import skrf
 
 from si_toolkit.core.compare import Comparison, compare
 from si_toolkit.core.groupdelay import GroupDelayResult, group_delay
+from si_toolkit.core.interpret import Observation, describe_comparison, describe_network
 from si_toolkit.core.mixedmode import to_mixed_mode
 from si_toolkit.core.models import NetworkFile
 from si_toolkit.core.sparam import ParameterTrace, trace
@@ -49,6 +50,8 @@ __all__ = [
     "default_pairs",
     "delay_outcome",
     "describe",
+    "interpret_comparison",
+    "interpret_network",
     "load_bytes",
     "load_path",
     "sample_datasets",
@@ -345,3 +348,26 @@ def compare_networks(
             and result.overlap_hz is not None
         ),
     )
+
+
+def interpret_network(
+    network: NetworkFile, *, output: int = 2, input_port: int = 1
+) -> list[Observation]:
+    """Return the written reading of one network, or nothing if it fails.
+
+    A description is a convenience, not a result. If some part of it cannot be
+    produced the page should still show the chart and the numbers, so a
+    failure here returns an empty list rather than propagating.
+    """
+    try:
+        return describe_network(network, output=output, input_port=input_port)
+    except SIToolkitError:
+        return []
+
+
+def interpret_comparison(comparison: Comparison) -> list[Observation]:
+    """Return the written reading of a comparison, or nothing if it fails."""
+    try:
+        return describe_comparison(comparison)
+    except SIToolkitError:
+        return []

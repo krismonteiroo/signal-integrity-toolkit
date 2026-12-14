@@ -106,8 +106,8 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 # Streamlit and Plotly are optional extras; neither must break type checking
-# when absent.
-module = ["streamlit.*", "plotly.*"]
+# when absent. SciPy ships no stubs for scipy.optimize.
+module = ["streamlit.*", "plotly.*", "scipy.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest

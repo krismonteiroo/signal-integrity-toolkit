@@ -321,6 +321,30 @@ def _select_network(networks: list[NetworkFile], *, key: str) -> NetworkFile:
     return networks[labels.index(str(chosen))]
 
 
+_VERDICT_MARK = {"good": "✅", "watch": "⚠️", "poor": "🔴", "info": "•"}
+
+
+def _observations_panel(observations: list[Any], *, title: str, key: str) -> None:
+    """Render the written reading of the data beneath the chart it describes.
+
+    Each line carries the sentence, the numbers behind it and the criterion it
+    was judged by, so nothing has to be taken on trust.
+    """
+    if not observations:
+        return
+
+    with st.expander(title, expanded=True):
+        for item in observations:
+            mark = _VERDICT_MARK.get(item.verdict, "•")
+            st.markdown(f"**{mark} {item.topic}** — {item.finding}")
+            st.caption(f"{item.evidence}  ·  _{item.basis}_")
+    st.caption(
+        "Every sentence above is derived from the measured numbers beside it. "
+        "Thresholds are working conventions, named where they are used, not an "
+        "applied standard."
+    )
+
+
 # ------------------------------------------------------------- analyse tab
 
 
@@ -371,6 +395,12 @@ def _analyze_tab(networks: list[NetworkFile], height: int, width: float) -> None
     st.caption(CONVENTIONS)
     for note in summary.notes:
         st.info(note)
+
+    _observations_panel(
+        state.interpret_network(banded),
+        title="Reading of this device",
+        key="analyze_reading",
+    )
 
 
 def _render_analysis_chart(
@@ -478,6 +508,12 @@ def _compare_tab(networks: list[NetworkFile], height: int, width: float) -> None
     _show_chart(figure, width, key="compare_chart")
 
     _compare_status(comparison, offer_interpolation=outcome.interpolation_would_help)
+
+    _observations_panel(
+        state.interpret_comparison(comparison),
+        title="Reading of this comparison",
+        key="compare_reading",
+    )
 
     frame = comparison_to_dataframe(comparison)
     first, second = st.columns(2)
@@ -623,20 +659,19 @@ def _report_archive(network: NetworkFile) -> bytes:
 # -------------------------------------------------------------------- main
 
 
-def _page_header(networks: list[NetworkFile]) -> None:
-    """Show what is loaded, and a control that forces everything to redraw.
+def _page_header() -> None:
+    """Offer a control that forces the page to redraw.
 
     Streamlit reruns the script on every click, so the page is normally
     current without being asked. The button exists for the case where it does
     not look current: it drops the cached file loads and reruns, which is the
     only state that survives a rerun on its own.
-    """
-    summary, refresh = st.columns([5, 1])
 
-    with summary:
-        st.caption(
-            f"{len(networks)} file(s) loaded · " + " · ".join(network.label for network in networks)
-        )
+    Nothing describes the loaded files here. The sidebar already lists them
+    with their port count and sweep, which is more than a caption could carry
+    and in the place the files are chosen.
+    """
+    _, refresh = st.columns([5, 1])
 
     with refresh:
         if st.button(
@@ -666,7 +701,7 @@ def main() -> None:
         st.caption(CONVENTIONS)
         return
 
-    _page_header(networks)
+    _page_header()
 
     analyze, compare, export = st.tabs(["Analyze", "Compare", "Export"])
     with analyze:
