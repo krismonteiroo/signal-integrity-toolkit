@@ -4,6 +4,43 @@ Session continuation log. Newest entries at the top.
 
 ---
 
+## 2026-12-14 — History rewritten: measured data purged, trailers removed
+
+**Status:** 350 tests passing, ruff and mypy --strict clean, working tree
+clean. Still no remote and nothing pushed.
+
+Kris authorised a full history rewrite. Two changes applied to all 15 commits
+with `git filter-repo`:
+
+- **`data_examples/` removed from every commit.** The measured Touchstone
+  files - his own and a vendor's - are no longer reachable from any commit, so
+  a push cannot publish them. The 42 files remain on disk, untracked and
+  ignored, and stay useful for local checks against real measurements.
+- **The `Co-Authored-By: Claude` trailer stripped** from every commit message.
+
+One message was rewritten rather than merely trimmed: the commit that
+untracked `data_examples` described a cleanup that no longer corresponds to
+anything in the history, so it now simply states that the directory is
+ignored.
+
+**Verification, not assumption.** The decisive check is that the tree hash at
+HEAD is unchanged, `2a7c38c3e81b3031ace064220944f27943cda220`, before and
+after: the history changed while the current snapshot did not move a byte.
+Alongside it: 15 commits preserved, 64 tracked files, zero objects matching
+`data_examples` reachable from anywhere, zero remaining trailers, zero
+unreachable objects, and `.git` down from 6.3 MB to 656 kB. The full suite was
+re-run afterwards.
+
+**Note on commit hashes.** Every hash changed, so any reference to an old one
+elsewhere is stale. A backup bundle and a copy of the pre-rewrite `.git` were
+taken first and live outside the repository, in this session's scratch
+directory; they will disappear when that is cleaned up, which is intended.
+
+**Open items unchanged:** CI has still never executed, and nothing has been
+pushed or published.
+
+---
+
 ## 2026-12-14 — Stages 10 to 16: the browser interface
 
 **Status:** GUI complete. 350 tests passing (320 of them without the optional
@@ -47,9 +84,10 @@ quietly make the browser dependency mandatory.
 names. No screenshots in the README, because none have been taken and
 fabricating them is not acceptable.
 
-**Still open, unchanged.** CI has never executed. The history still carries
-`data_examples/` in commit 69fe6f4 and must be cleaned before any push.
-Nothing is published.
+**Still open at the time of writing.** CI has never executed. The history
+still carries `data_examples/` and must be cleaned before any push. Nothing
+is published. *(The history was cleaned later the same day - see the entry
+at the top of this file.)*
 
 ---
 
@@ -90,9 +128,10 @@ of a measured resonator.
 
 **Third-party data.** A `data_examples/` directory of measured files appeared
 in the working tree mid-session and was swept into one commit by `git add -A`.
-Kris chose a removal commit over a history rewrite, so the files are untracked
-and ignored but **remain reachable in commit 69fe6f4**. The history must be
-cleaned before this repository is made public. These files are never referenced
+Kris initially chose a removal commit over a history rewrite, so the files
+were untracked and ignored but remained reachable in the commit that had
+added them. *(He authorised the rewrite on 14/12 and the history no longer
+contains them - see the entry at the top of this file.)* These files are never referenced
 from the README or any shipped documentation, by his instruction.
 
 **Still open.** The CI workflow is configured but has never executed, because
