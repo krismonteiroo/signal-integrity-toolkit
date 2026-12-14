@@ -185,22 +185,87 @@ def _download_png(figure: Figure, *, name: str, label: str = "Download chart (PN
     st.download_button(label, data=_figure_bytes(figure), file_name=name, mime="image/png")
 
 
-def _parameter_picker(
-    network: NetworkFile, *, key: str, default: list[str] | None = None
-) -> list[ParameterSpec]:
-    """Let the user pick parameters, offering only ones this network has."""
-    specs = state.available_parameters(network)
-    by_label = {spec.label: spec for spec in specs}
-    preset = [label for label in (default or ["S21"]) if label in by_label]
+def _group_parameters(
+    specs: list[ParameterSpec],
+) -> list[tuple[str, list[ParameterSpec], bool]]:
+    """Split parameters into the groups an engineer thinks in.
 
-    chosen = st.multiselect(
-        "Parameters",
-        options=list(by_label),
-        default=preset or list(by_label)[:1],
+    Returns ``(title, specs, collapsed)``. Mixed-mode starts collapsed because
+    a four-port offers sixteen of them, which would bury the sixteen
+    single-ended ones underneath.
+    """
+    reflection = [spec for spec in specs if spec.mode is None and spec.m == spec.n]
+    transmission = [spec for spec in specs if spec.mode is None and spec.m != spec.n]
+    mixed = [spec for spec in specs if spec.mode is not None]
+    return [
+        ("Reflection", reflection, False),
+        ("Transmission", transmission, False),
+        ("Mixed-mode", mixed, True),
+    ]
+
+
+def _parameter_checkboxes(
+    network: NetworkFile, *, key: str, default: list[str] | None = None, columns: int = 2
+) -> list[ParameterSpec]:
+    """Offer every parameter as a checkbox, grouped by kind.
+
+    Checkboxes rather than a multi-select: each one is a single click that
+    toggles exactly what it says, and the whole selection is visible at once
+    without opening a dropdown. Streamlit reruns the script on every click, so
+    the chart follows immediately.
+
+    Selections are keyed by parameter name, so switching between two files
+    keeps whatever is still offered and quietly drops whatever is not.
+    """
+    specs = state.available_parameters(network)
+    preset = set(default or ["S21"])
+    chosen: list[ParameterSpec] = []
+
+    for title, group, collapsed in _group_parameters(specs):
+        if not group:
+            continue
+        container = st.expander(title, expanded=False) if collapsed else st.container()
+        with container:
+            if not collapsed:
+                st.caption(title)
+            cells = st.columns(min(columns, len(group)))
+            for index, spec in enumerate(group):
+                with cells[index % len(cells)]:
+                    if st.checkbox(
+                        spec.label,
+                        value=spec.label in preset,
+                        key=f"{key}_{spec.label}",
+                    ):
+                        chosen.append(spec)
+    return chosen
+
+
+def _single_parameter_picker(
+    network: NetworkFile, *, key: str, default: str = "S21"
+) -> ParameterSpec | None:
+    """Choose exactly one parameter.
+
+    A comparison takes one parameter at a time, so this is a single-select. It
+    replaced a multi-select that returned a list and silently used its first
+    entry: ticking S11 alongside S21 left the chart showing S21, which looked
+    like the control did nothing at all.
+    """
+    specs = state.available_parameters(network)
+    if not specs:
+        return None
+
+    by_label = {spec.label: spec for spec in specs}
+    labels = list(by_label)
+    index = labels.index(default) if default in by_label else 0
+
+    chosen = st.selectbox(
+        "Parameter",
+        options=labels,
+        index=index,
         key=key,
-        help="Mixed-mode names such as Sdd21 convert the network automatically.",
+        help="One at a time: a comparison plots a single parameter across files.",
     )
-    return [by_label[label] for label in chosen]
+    return by_label[str(chosen)]
 
 
 def _pairing_control(network: NetworkFile, *, key: str) -> list[tuple[int, int]] | None:
@@ -260,46 +325,52 @@ def _select_network(networks: list[NetworkFile], *, key: str) -> NetworkFile:
 
 
 def _analyze_tab(networks: list[NetworkFile], height: int, width: float) -> None:
-    """Show the headline numbers and the charts for one file."""
-    left, right = st.columns([1, 2])
+    """Show the charts for one file, with its headline numbers underneath.
 
-    with left:
+    The chart sits beside the controls and the table goes below it: the plot
+    is what an engineer reads first, and the worst-case figures are what they
+    check afterwards.
+    """
+    # The width setting resizes this row rather than nesting another column
+    # inside the chart one: nesting would shrink the plot twice over.
+    controls, chart = st.columns([1, 1.0 + width])
+
+    with controls:
         network = _select_network(networks, key="analyze_file")
         banded = _band_control(network, key="analyze_band")
-        specs = _parameter_picker(banded, key="analyze_params", default=["S11", "S21"])
-        pairs = _pairing_control(banded, key="analyze_pairs")
         kind = str(
             st.radio("Chart", options=["Magnitude", "Phase", "Group delay"], horizontal=True)
         )
         as_loss = st.checkbox("Plot as positive loss") if kind == "Magnitude" else False
         unwrap = st.checkbox("Unwrap phase") if kind == "Phase" else False
+        pairs = _pairing_control(banded, key="analyze_pairs")
+        specs = _parameter_checkboxes(banded, key="analyze_param", default=["S11", "S21"])
 
-    with right:
-        summary = state.summarize_network(banded)
+    with chart:
         st.subheader(f"{banded.label} — {banded.frequency.n_points} points")
-        st.dataframe(
-            pd.DataFrame(worst_case_table(summary), columns=["Quantity", "Value"]),
-            hide_index=True,
-            width="stretch",
-        )
-        st.caption(CONVENTIONS)
-        for note in summary.notes:
-            st.info(note)
+        if specs:
+            _render_analysis_chart(
+                banded,
+                specs,
+                pairs,
+                kind=kind,
+                as_loss=as_loss,
+                unwrap=unwrap,
+                height=height,
+                width=1.0,
+            )
+        else:
+            st.info("Tick at least one parameter on the left to plot it.")
 
-    if not specs:
-        st.info("Choose at least one parameter to plot.")
-        return
-
-    _render_analysis_chart(
-        banded,
-        specs,
-        pairs,
-        kind=kind,
-        as_loss=as_loss,
-        unwrap=unwrap,
-        height=height,
-        width=width,
+    summary = state.summarize_network(banded)
+    st.dataframe(
+        pd.DataFrame(worst_case_table(summary), columns=["Quantity", "Value"]),
+        hide_index=True,
+        width="stretch",
     )
+    st.caption(CONVENTIONS)
+    for note in summary.notes:
+        st.info(note)
 
 
 def _render_analysis_chart(
@@ -355,34 +426,38 @@ def _compare_tab(networks: list[NetworkFile], height: int, width: float) -> None
         return
 
     labels = [network.label for network in networks]
-    chosen = st.multiselect(
-        "Files to compare (the first is the reference)",
-        options=labels,
-        default=labels[:2],
-        key="compare_files",
-    )
+
+    files, parameter, option = st.columns([2, 1, 1])
+    with files:
+        chosen = st.multiselect(
+            "Files to compare (the first is the reference)",
+            options=labels,
+            default=labels[:2],
+            key="compare_files",
+        )
     if len(chosen) < _MIN_FILES_TO_COMPARE:
         st.info("Choose at least two files.")
         return
 
     selected = [networks[labels.index(label)] for label in chosen]
-    specs = _parameter_picker(selected[0], key="compare_param", default=["S21"])
-    if not specs:
-        return
-    spec = specs[0]
-    if len(specs) > 1:
-        st.caption(f"Comparing {spec.label}; a comparison takes one parameter at a time.")
 
-    interpolate = bool(
-        st.checkbox(
-            "Interpolate onto a shared axis",
-            key="compare_interpolate",
-            help="Off by default. The overlay never needs it. Turn it on only to "
-            "obtain a numeric difference where the files do not share "
-            "frequencies, accepting that the points between the measured ones "
-            "are then computed rather than measured.",
+    with parameter:
+        spec = _single_parameter_picker(selected[0], key="compare_param")
+    if spec is None:
+        return
+
+    with option:
+        st.write("")  # drop the checkbox to the baseline of the controls beside it
+        interpolate = bool(
+            st.checkbox(
+                "Interpolate onto a shared axis",
+                key="compare_interpolate",
+                help="Off by default. The overlay never needs it. Turn it on only "
+                "to obtain a numeric difference where the files do not share "
+                "frequencies, accepting that the points between the measured "
+                "ones are then computed rather than measured.",
+            )
         )
-    )
 
     outcome = state.compare_networks(selected, spec, interpolate=interpolate)
     if outcome.error is not None:
@@ -393,14 +468,16 @@ def _compare_tab(networks: list[NetworkFile], height: int, width: float) -> None
     if comparison is None:  # pragma: no cover - guarded by outcome.error above
         return
 
-    _compare_status(comparison, offer_interpolation=outcome.interpolation_would_help)
-
+    # The chart leads: it is the thing being read, and the statistics below
+    # are what confirm what it shows.
     figure = interactive.comparison_figure(comparison, height=height)
     if comparison.overlap_hz is not None and not comparison.aligned:
         interactive.shaded_band(
             figure, comparison.overlap_hz[0] / 1e9, comparison.overlap_hz[1] / 1e9
         )
     _show_chart(figure, width, key="compare_chart")
+
+    _compare_status(comparison, offer_interpolation=outcome.interpolation_would_help)
 
     frame = comparison_to_dataframe(comparison)
     first, second = st.columns(2)
@@ -546,6 +623,33 @@ def _report_archive(network: NetworkFile) -> bytes:
 # -------------------------------------------------------------------- main
 
 
+def _page_header(networks: list[NetworkFile]) -> None:
+    """Show what is loaded, and a control that forces everything to redraw.
+
+    Streamlit reruns the script on every click, so the page is normally
+    current without being asked. The button exists for the case where it does
+    not look current: it drops the cached file loads and reruns, which is the
+    only state that survives a rerun on its own.
+    """
+    summary, refresh = st.columns([5, 1])
+
+    with summary:
+        st.caption(
+            f"{len(networks)} file(s) loaded · " + " · ".join(network.label for network in networks)
+        )
+
+    with refresh:
+        if st.button(
+            "Refresh",
+            key="force_refresh",
+            width="stretch",
+            help="Reload the files from disk and redraw everything. Use it if "
+            "the page looks stale.",
+        ):
+            st.cache_resource.clear()
+            st.rerun()
+
+
 def main() -> None:
     """Render the whole page."""
     st.set_page_config(page_title="Signal Integrity Toolkit", page_icon="〜", layout="wide")
@@ -561,6 +665,8 @@ def main() -> None:
         st.info("Choose an example dataset or upload a Touchstone file in the sidebar to begin.")
         st.caption(CONVENTIONS)
         return
+
+    _page_header(networks)
 
     analyze, compare, export = st.tabs(["Analyze", "Compare", "Export"])
     with analyze:

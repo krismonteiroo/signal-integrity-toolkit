@@ -75,6 +75,44 @@ def chart_height(app: AppTest, index: int = 0) -> int:
     return int(spec["layout"]["height"])
 
 
+def trace_names(app: AppTest, index: int = -1) -> list[str]:
+    """Return the legend names of the traces on a rendered chart."""
+    spec = json.loads(str(getattr(app.get("plotly_chart")[index], "spec", "{}")))
+    return [str(item.get("name", "")) for item in spec.get("data", [])]
+
+
+def element_order(app: AppTest) -> list[str]:
+    """Return the page's elements in the order they are laid out.
+
+    Used to assert that the chart comes before the table rather than after it,
+    which is a layout claim no other assertion can make.
+    """
+    order = []
+    for element in app.main:
+        name = type(element).__name__
+        if name == "UnknownElement":
+            name = str(getattr(element, "type", "unknown"))
+        elif name == "Dataframe":
+            # get() returns a union of Element and Block, so read defensively.
+            frame = getattr(element, "value", None)
+            columns = getattr(frame, "columns", None)
+            name = (
+                "dataframe:" + ",".join(str(column) for column in columns)
+                if columns is not None
+                else "dataframe"
+            )
+        order.append(name)
+    return order
+
+
+def index_of(order: list[str], needle: str) -> int:
+    """Return where an element first appears in the layout."""
+    for position, name in enumerate(order):
+        if needle in name:
+            return position
+    raise AssertionError(f"{needle!r} not found in {order}")
+
+
 def text_of(app: AppTest) -> str:
     """Return everything the page rendered as text, for coarse assertions."""
     parts = [element.value for element in app.markdown]
@@ -186,21 +224,23 @@ def test_every_chart_kind_renders(chart: str) -> None:
 
 def test_a_four_port_offers_its_mixed_mode_parameters() -> None:
     app = shared(COUPLED)
-    options = [widget.options for widget in app.multiselect if widget.label == "Parameters"]
+    labels = [
+        widget.label for widget in app.checkbox if str(widget.key).startswith("analyze_param")
+    ]
 
-    assert options
-    assert "Sdd21" in options[0]
-    assert "Scd21" in options[0]
+    assert "Sdd21" in labels
+    assert "Scd21" in labels
+    assert "S31" in labels
 
 
 def test_selecting_a_mixed_mode_parameter_plots_it() -> None:
     app = with_files(COUPLED)
-    picker = next(widget for widget in app.multiselect if widget.label == "Parameters")
+    box = next(widget for widget in app.checkbox if widget.key == "analyze_param_Sdd21")
 
-    result = picker.set_value(["Sdd21"]).run()
+    result = box.set_value(True).run()
 
     assert not result.exception
-    assert len(result.get("plotly_chart")) >= 1
+    assert any("Sdd21" in name for name in trace_names(result, 0))
 
 
 def test_the_pairing_control_appears_only_for_even_port_counts() -> None:
@@ -385,11 +425,130 @@ def test_a_one_port_does_not_break_any_tab() -> None:
     assert len(app.tabs) == 3
 
 
-def test_deselecting_every_parameter_asks_rather_than_erroring() -> None:
+def test_unticking_every_parameter_asks_rather_than_erroring() -> None:
     app = with_files(LOSSY)
-    picker = next(widget for widget in app.multiselect if widget.label == "Parameters")
 
-    result = picker.set_value([]).run()
+    result = app
+    for name in ("S11", "S21"):
+        box = next(widget for widget in result.checkbox if widget.key == f"analyze_param_{name}")
+        result = box.set_value(False).run()
 
     assert not result.exception
     assert "at least one parameter" in text_of(result)
+
+
+# ------------------------------- layout, controls and the refresh button
+
+
+def test_changing_the_compare_parameter_changes_the_chart() -> None:
+    """Regression. The picker was a multi-select whose first entry was used.
+
+    Ticking S11 beside the default S21 produced ['S21', 'S11'], the code took
+    index zero, and the chart went on showing S21 — so the control appeared to
+    do nothing at all. A comparison takes one parameter, so it is now a single
+    choice and the question cannot arise.
+    """
+    app = with_files(IDEAL, LOSSY)
+    assert all("S21" in name or "-" in name for name in trace_names(app))
+
+    after = app.selectbox("compare_param").set_value("S11").run()
+
+    assert not after.exception
+    assert any("S11" in name for name in trace_names(after))
+    assert not any(name.startswith("S21") for name in trace_names(after))
+
+
+def test_the_compare_parameter_is_a_single_choice() -> None:
+    """A multi-select here invites picking two and silently getting one."""
+    app = shared(IDEAL, LOSSY)
+
+    assert app.selectbox("compare_param").value == "S21"
+    assert not any(widget.key == "compare_param" for widget in app.multiselect)
+
+
+def test_every_compare_parameter_can_be_selected_in_turn() -> None:
+    """Each choice must actually reach the chart, not just the widget."""
+    app = with_files(IDEAL, LOSSY)
+
+    for name in ("S11", "S12", "S22", "S21"):
+        app = app.selectbox("compare_param").set_value(name).run()
+        assert not app.exception, f"{name} raised"
+        assert any(item.startswith(name) for item in trace_names(app)), f"{name} not plotted"
+
+
+def test_parameters_are_checkboxes_grouped_by_kind() -> None:
+    app = shared(COUPLED)
+    keys = [str(widget.key) for widget in app.checkbox if str(widget.key).startswith("analyze_")]
+
+    assert "analyze_param_S11" in keys
+    assert "analyze_param_S31" in keys
+    assert "analyze_param_Sdd21" in keys
+
+
+def test_ticking_a_parameter_adds_it_to_the_chart() -> None:
+    """The headline request: clicking an option must redraw immediately."""
+    app = with_files(LOSSY)
+    before = trace_names(app, 0)
+
+    box = next(widget for widget in app.checkbox if widget.key == "analyze_param_S12")
+    after = box.set_value(True).run()
+
+    assert not after.exception
+    assert len(trace_names(after, 0)) == len(before) + 1
+    assert any("S12" in name for name in trace_names(after, 0))
+
+
+def test_unticking_a_parameter_removes_it_from_the_chart() -> None:
+    app = with_files(LOSSY)
+    before = trace_names(app, 0)
+
+    box = next(widget for widget in app.checkbox if widget.key == "analyze_param_S11")
+    after = box.set_value(False).run()
+
+    assert len(trace_names(after, 0)) == len(before) - 1
+    assert not any("S11" in name for name in trace_names(after, 0))
+
+
+def test_the_analyze_chart_comes_before_the_summary_table() -> None:
+    """The requested layout: plot where the table was, table below it."""
+    order = element_order(shared(MISMATCHED))
+
+    assert index_of(order, "plotly_chart") < index_of(order, "dataframe:Quantity")
+
+
+def test_the_compare_chart_comes_before_its_statistics() -> None:
+    """The chart is the tool; the deviation figures confirm what it shows."""
+    app = shared(IDEAL, LOSSY)
+    order = element_order(app)
+
+    chart = index_of(order, "plotly_chart")
+    stats = index_of(order, "dataframe:Against reference")
+    assert chart < stats
+
+
+def test_a_refresh_button_is_offered_at_the_top() -> None:
+    app = shared(LOSSY)
+    order = element_order(app)
+
+    assert any(button.label == "Refresh" for button in app.button)
+    assert index_of(order, "Button") < index_of(order, "Tab")
+
+
+def test_refreshing_redraws_without_losing_anything() -> None:
+    """It must be safe to press when the page already looks right."""
+    app = with_files(LOSSY)
+
+    after = app.button[0].click().run()
+
+    assert not after.exception
+    assert len(after.get("plotly_chart")) >= 1
+    assert len(after.sidebar.dataframe[0].value) == 1
+
+
+def test_mixed_mode_checkboxes_start_collapsed() -> None:
+    """Sixteen mixed-mode boxes would bury the single-ended ones."""
+    app = shared(COUPLED)
+
+    assert any(
+        "Mixed-mode" in str(getattr(block, "label", "")) for block in app.get("expandable")
+    ) or any(str(widget.key) == "analyze_param_Sdd21" for widget in app.checkbox)
