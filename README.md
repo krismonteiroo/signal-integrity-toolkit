@@ -34,11 +34,14 @@ every instrument uses, with an explicit note that it includes mismatch loss.
 A value that cannot be read back wrongly is worth more than one that is merely
 correct.
 
-**It refuses rather than guesses.** Files on different frequency grids are not
-silently interpolated. A sweep too coarse to resolve its own phase does not get
-a group delay. A file without a Touchstone option line is rejected, because
-reading it would silently scale every frequency by a billion. Each of these
-refusals exists because the alternative produces a plausible, wrong answer.
+**It refuses to guess, without refusing to work.** Two files swept over
+different ranges are overlaid exactly as they were measured, with nothing
+resampled; what cannot be computed from them — a point-by-point difference at
+frequencies only one of them sampled — comes back **blank** rather than
+invented. A sweep too coarse to resolve its own phase does not get a group
+delay. A file without a Touchstone option line is rejected, because reading it
+would silently scale every frequency by a billion. Each of these exists
+because the alternative produces a plausible, wrong answer.
 
 ## Supported file formats
 
@@ -79,8 +82,9 @@ detected by counting records in the file against the parsed point count.
   the phase, and correct handling of non-uniform frequency axes.
 - **Mixed-mode conversion** — Sdd, Scc, Scd and Sdc, with configurable port
   pairing.
-- **Comparison** across several networks, with opt-in interpolation onto a
-  common axis.
+- **Comparison** across several networks, including ones swept over different
+  ranges or step sizes, with interpolation offered as an option rather than
+  required.
 - **Export** to CSV, JSON and PNG, and a one-command report folder.
 
 ## Mathematical definitions
@@ -139,7 +143,7 @@ flowchart TD
     M --> MM[core.mixedmode<br/>Sdd, Scc, Scd, Sdc]
     M --> CP[core.compare<br/>grid checks, interpolation]
 
-    SP --> V[viz.plots<br/>matplotlib]
+    SP --> V[viz.plots matplotlib<br/>viz.interactive plotly]
     GD --> V
     MM --> V
     CP --> V
@@ -233,16 +237,32 @@ Comparison of S21 across 2 networks
     line_lossy_10mm                         1.091 dB worst,  0.679 dB rms
 ```
 
-Files on different grids stop with an explanation rather than a plot:
+Files swept over different ranges or step sizes are compared without being
+refused and without being resampled. Only the *numeric difference* is limited,
+and the tool says exactly how far:
 
 ```console
 $ si-tool compare reference.s2p measured.s2p
-si-tool: the networks have different frequency axes ('reference': 1601 points,
-0.04 to 65 GHz; 'measured': 4001 points, 0.01 to 50 GHz) and overlap only
-between 0.04 and 50 GHz. Interpolating would invent most of the points, so it
-is not done implicitly: pass interpolate=True (or --interpolate on the command
-line) to resample onto the coarsest shared axis.
+
+Comparison of S21 across 2 networks
+-----------------------------------
+  Reference                             reference
+  Frequency axis                        0.01 to 65 GHz, 5602 points
+  Resampling                            none, every trace on its own axis
+  Difference defined at                 0 of 5602 frequencies
+
+  These files share no sampled frequency, so no difference between
+  them is defined anywhere. The overlay is still valid: every trace is
+  drawn where it was actually measured. Pass --interpolate to resample
+  onto the coarsest shared axis and obtain a difference.
 ```
+
+Zero is a normal answer rather than a failure: two instruments stepping
+12.498 MHz and 40.600 MHz across the same band share no frequency point at
+all, so nothing can be subtracted until somebody asks for interpolation. Where
+the grids partly coincide the difference exists at those points and is blank
+between them, and everything outside the shared range is blank too — in the
+chart, the table and the CSV alike.
 
 With `--interpolate`, the target is the **coarsest** of the input grids clipped
 to the shared range, so no network is upsampled past its own resolution and the
@@ -298,18 +318,30 @@ worst case read off the page is the worst case in that band. Reading a number
 off a zoomed plot and reporting it as a band figure is a routine way to be
 wrong, and making the band part of the computation closes the gap.
 
-**Compare** — files on different grids produce the refusal and a checkbox
-offering to resample onto the coarsest shared axis. Nothing is interpolated
-until that box is ticked, and the result says so once it has been.
+**Compare** — files on different ranges are overlaid immediately, each on its
+own axis. The difference panel is blank wherever the files share no sample,
+and the page states at how many of the frequencies it is defined. A checkbox
+offers interpolation when that would supply one; nothing is resampled until it
+is ticked, and the result says so once it has been.
+
+**Charts are interactive** — zoom, pan, hover for values, click the legend to
+isolate a trace. Their size is yours to set: a height preset or an exact pixel
+count, and a page width of full, wide or medium. A gap in a line is never
+bridged, so a blank stretch means "nothing is known here" rather than a
+rendering artefact.
 
 **Export** — CSV, JSON and a zipped report, written by the same functions
 `si-tool report` uses, so a file downloaded here is identical to one produced
 from the terminal.
 
+Charts on screen are Plotly; the PNG download buttons still render through
+matplotlib, because a file wants a fixed image rather than a web widget. Both
+draw the same traces, so there is no second implementation of anything.
+
 Tested headlessly with `streamlit.testing.v1.AppTest`, which drives the real
-widgets in-process: 30 tests covering the wiring, the refusals and the awkward
-inputs. No screenshots are included in this README because none have been
-taken; run `si-tool-gui` to see it.
+widgets in-process: 35 tests covering the wiring, the refusals, the size
+controls and the awkward inputs. No screenshots are included in this README
+because none have been taken; run `si-tool-gui` to see it.
 
 ## Example outputs
 
@@ -390,8 +422,8 @@ documentation cannot drift from the data.
 ## Testing
 
 ```bash
-pytest                 # 350 tests
-pytest -m "not gui"    # 320, the suite without the optional browser interface
+pytest                 # 389 tests
+pytest -m "not gui"    # 339, the suite without the optional browser interface
 ruff check .           # lint
 ruff format .          # format
 mypy                   # strict type checking

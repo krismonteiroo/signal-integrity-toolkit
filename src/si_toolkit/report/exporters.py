@@ -29,10 +29,12 @@ from si_toolkit.report.summary import NetworkSummary, summarize
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
     from collections.abc import Sequence
 
+    from si_toolkit.core.compare import Comparison
     from si_toolkit.core.models import NetworkFile
     from si_toolkit.core.sparam import ParameterTrace
 
 __all__ = [
+    "comparison_to_dataframe",
     "network_to_dataframe",
     "traces_to_dataframe",
     "write_csv",
@@ -112,6 +114,46 @@ def network_to_dataframe(network: NetworkFile) -> pd.DataFrame:
         for m in range(1, network.n_ports + 1)
     ]
     return traces_to_dataframe(traces)
+
+
+def comparison_to_dataframe(comparison: Comparison) -> pd.DataFrame:
+    """Lay a comparison out on the union of every file's frequency axis.
+
+    One row per frequency that *any* of the files sampled, one magnitude
+    column per file, and one difference column per non-reference file. A cell
+    is **empty** wherever that file has no sample at that frequency, and the
+    difference columns are empty wherever either side is.
+
+    Empty is the point. Forward-filling, zero-filling or silently dropping the
+    rows would each produce a table that reads as though the files had been
+    measured together. They were not, and the gaps say so.
+
+    Parameters
+    ----------
+    comparison
+        The result of :func:`si_toolkit.core.compare.compare`.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns are ``frequency_hz``, ``frequency_ghz``, then ``<label>_db``
+        per file, then ``<label>_minus_<reference>_db`` per comparison.
+        Written to CSV, the empty cells come out as empty fields.
+    """
+    frequency = comparison.frequency
+    columns: dict[str, Any] = {
+        "frequency_hz": frequency.hz,
+        "frequency_ghz": frequency.ghz,
+    }
+
+    for label, values in comparison.magnitude_db.items():
+        columns[f"{label}_db"] = values
+
+    reference = comparison.reference.network_label
+    for label, values in comparison.difference_db().items():
+        columns[f"{label}_minus_{reference}_db"] = values
+
+    return pd.DataFrame(columns)
 
 
 def write_csv(frame: pd.DataFrame, path: str | Path, *, float_format: str = "%.9g") -> Path:

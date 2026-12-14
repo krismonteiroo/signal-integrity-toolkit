@@ -14,6 +14,7 @@ on Streamlit.
 from __future__ import annotations
 
 import functools
+import json
 
 import pytest
 
@@ -60,6 +61,18 @@ def with_files(*names: str) -> AppTest:
     for name in names:
         picker = picker.select(name)
     return picker.run()
+
+
+def chart_height(app: AppTest, index: int = 0) -> int:
+    """Return the height of a rendered Plotly chart.
+
+    AppTest surfaces st.plotly_chart as an UnknownElement whose ``spec`` is the
+    figure serialised to JSON, so the height is read from there rather than
+    from a ``.value`` that is always None.
+    """
+    element = app.get("plotly_chart")[index]
+    spec = json.loads(str(getattr(element, "spec", "{}")))
+    return int(spec["layout"]["height"])
 
 
 def text_of(app: AppTest) -> str:
@@ -154,11 +167,11 @@ def test_the_conventions_are_shown_beside_the_numbers() -> None:
     assert "mismatch loss" in text_of(shared(LOSSY))
 
 
-def test_a_chart_is_rendered() -> None:
+def test_an_interactive_chart_is_rendered() -> None:
     app = shared(LOSSY)
 
     assert not app.exception
-    assert len(app.get("image")) >= 1
+    assert len(app.get("plotly_chart")) >= 1
 
 
 @pytest.mark.parametrize("chart", ["Magnitude", "Phase", "Group delay"])
@@ -168,7 +181,7 @@ def test_every_chart_kind_renders(chart: str) -> None:
     result = app.radio[0].set_value(chart).run()
 
     assert not result.exception
-    assert len(result.get("image")) >= 1
+    assert len(result.get("plotly_chart")) >= 1
 
 
 def test_a_four_port_offers_its_mixed_mode_parameters() -> None:
@@ -187,7 +200,7 @@ def test_selecting_a_mixed_mode_parameter_plots_it() -> None:
     result = picker.set_value(["Sdd21"]).run()
 
     assert not result.exception
-    assert len(result.get("image")) >= 1
+    assert len(result.get("plotly_chart")) >= 1
 
 
 def test_the_pairing_control_appears_only_for_even_port_counts() -> None:
@@ -249,29 +262,85 @@ def test_two_files_on_one_axis_compare_straight_away() -> None:
     assert any("Worst deviation (dB)" in frame.columns for frame in values)
 
 
-def test_mismatched_axes_are_refused_with_an_opt_in_offered() -> None:
-    """The refusal and the way past it must both be visible."""
+def test_files_on_different_axes_are_compared_without_being_refused() -> None:
+    """The overlay needs no common axis, so nothing blocks it."""
     app = shared(IDEAL, COUPLED)
 
     assert not app.exception
-    assert any("different frequency axes" in str(item.value) for item in app.warning)
-    assert any("coarsest shared axis" in widget.label for widget in app.checkbox)
+    assert len(app.get("plotly_chart")) >= 1
+    assert any("defined at" in str(item.value) for item in app.caption)
 
 
 def test_nothing_is_resampled_until_the_box_is_ticked() -> None:
     app = shared(IDEAL, COUPLED)
 
     assert not any("Resampled" in str(item.value) for item in app.info)
+    assert any("Interpolate onto a shared axis" in widget.label for widget in app.checkbox)
 
 
-def test_ticking_the_box_performs_the_comparison_and_says_so() -> None:
+def test_ticking_the_box_resamples_and_says_so() -> None:
     app = with_files(IDEAL, COUPLED)
-    gate = next(widget for widget in app.checkbox if "coarsest shared axis" in widget.label)
+    gate = next(
+        widget for widget in app.checkbox if "Interpolate onto a shared axis" in widget.label
+    )
 
     result = gate.set_value(True).run()
 
     assert not result.exception
     assert any("Resampled" in str(item.value) for item in result.info)
+
+
+def test_the_page_states_where_the_difference_is_defined() -> None:
+    """Partial overlap is the normal case and must be reported, not hidden."""
+    app = shared(IDEAL, COUPLED)
+    captions = " ".join(str(item.value) for item in app.caption)
+
+    assert "defined at 200 of 400 frequencies" in captions
+    assert "blank" in captions
+
+
+def test_a_comparison_table_is_offered_for_download() -> None:
+    app = shared(IDEAL, COUPLED)
+    labels = [str(getattr(button, "label", "")) for button in app.get("download_button")]
+
+    assert any("Comparison table (CSV)" in label for label in labels)
+
+
+# ----------------------------------------------------- the size controls
+
+
+def test_the_chart_size_can_be_changed() -> None:
+    """The complaint that started this: charts were too big and fixed."""
+    app = start()
+    heights = [widget for widget in app.sidebar.select_slider if widget.label == "Height"]
+    widths = [widget for widget in app.sidebar.radio if widget.label == "Width"]
+
+    assert heights, "a height control must exist"
+    assert widths, "a width control must exist"
+    assert heights[0].value == "Normal"
+
+
+def test_choosing_a_taller_chart_changes_the_figure() -> None:
+    app = with_files(LOSSY)
+    before = chart_height(app)
+
+    control = next(widget for widget in app.sidebar.select_slider if widget.label == "Height")
+    result = control.set_value("Tall").run()
+
+    assert not result.exception
+    assert chart_height(result) > before
+
+
+def test_an_exact_height_can_be_set() -> None:
+    app = with_files(LOSSY)
+    toggle = next(widget for widget in app.sidebar.checkbox if "exactly" in widget.label)
+
+    result = toggle.set_value(True).run()
+    field = next(widget for widget in result.sidebar.number_input if "pixels" in widget.label)
+    result = field.set_value(777).run()
+
+    assert not result.exception
+    assert chart_height(result) == 777
 
 
 # --------------------------------------------------------------- export

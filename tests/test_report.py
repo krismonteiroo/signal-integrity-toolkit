@@ -309,7 +309,7 @@ def test_comparison_plot_says_when_it_interpolated() -> None:
         label="offset",
     )
 
-    figure = plot_comparison(compare([fine, offset], 2, 1, interpolate=True))
+    figure = plot_comparison(compare([fine, offset], 2, 1, align="interpolate"))
 
     assert "interpolated" in figure.axes[0].get_title()
 
@@ -373,3 +373,57 @@ def test_the_qualified_ripple_reaches_the_json() -> None:
     payload = summarize(network).to_dict()
 
     assert payload["transmission"][0]["group_delay_ripple_strong_signal_ps"] is not None
+
+
+# ------------------------------- exporting a comparison with blanks
+
+
+def test_a_comparison_exports_on_the_union_axis(
+    ideal_line: NetworkFile, lossy_line: NetworkFile
+) -> None:
+    from si_toolkit.report.exporters import comparison_to_dataframe
+
+    frame = comparison_to_dataframe(compare([ideal_line, lossy_line], 2, 1))
+
+    assert list(frame.columns)[:2] == ["frequency_hz", "frequency_ghz"]
+    assert "line_ideal_10mm_db" in frame.columns
+    assert "line_lossy_10mm_db" in frame.columns
+    assert "line_lossy_10mm_minus_line_ideal_10mm_db" in frame.columns
+    assert len(frame) == 400
+
+
+def test_cells_are_empty_where_a_file_has_no_sample(ideal_line: NetworkFile) -> None:
+    """The gaps must survive into the file, not be filled or dropped."""
+    from si_toolkit.report.exporters import comparison_to_dataframe
+
+    half = NetworkFile(ideal_line.network[::2], Path("half.s2p"), label="half")
+    frame = comparison_to_dataframe(compare([ideal_line, half], 2, 1))
+
+    assert frame["line_ideal_10mm_db"].notna().all()
+    assert frame["half_db"].isna().sum() == 200
+    assert frame["half_minus_line_ideal_10mm_db"].isna().sum() == 200
+
+
+def test_the_csv_writes_blanks_rather_than_zeros(tmp_path: Path, ideal_line: NetworkFile) -> None:
+    """A zero would read as a measured value; an empty field cannot."""
+    from si_toolkit.report.exporters import comparison_to_dataframe
+
+    half = NetworkFile(ideal_line.network[::2], Path("half.s2p"), label="half")
+    written = write_csv(
+        comparison_to_dataframe(compare([ideal_line, half], 2, 1)), tmp_path / "c.csv"
+    )
+
+    lines = written.read_text(encoding="utf-8").splitlines()
+
+    # Slicing [::2] keeps the first point, so row 1 is shared and row 2 is not.
+    shared_row = lines[1].split(",")
+    unshared_row = lines[2].split(",")
+
+    assert "" not in shared_row, "both files sampled this frequency"
+    assert "" in unshared_row, "only one file sampled this frequency"
+
+    empty_fields = sum(line.split(",").count("") for line in lines[1:])
+    assert empty_fields == 400, "200 blank magnitudes plus 200 blank differences"
+
+    reloaded = pd.read_csv(written)
+    assert reloaded["half_db"].isna().sum() == 200

@@ -5,10 +5,12 @@ which in turn calls the tested core, so there is no arithmetic and no error
 interpretation in this file. If something here looks like a calculation, it
 belongs in ``state`` instead.
 
+Charts are Plotly, so they can be zoomed, panned and read off by hovering. The
+PNG download buttons still go through matplotlib, because a file wants a fixed
+image rather than a web widget; both draw the same traces.
+
 Streamlit reruns this script top to bottom on every interaction, so loading is
-cached and everything else is cheap. Nothing is stored between runs except the
-widget values Streamlit keeps itself, which keeps the page stateless enough to
-reason about.
+cached and everything else is cheap.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 import streamlit as st
@@ -24,13 +26,20 @@ import streamlit as st
 from si_toolkit import __version__
 from si_toolkit.errors import SIToolkitError
 from si_toolkit.gui import state
-from si_toolkit.report.exporters import network_to_dataframe, traces_to_dataframe
+from si_toolkit.parsing import parse_pairs
+from si_toolkit.report.exporters import (
+    comparison_to_dataframe,
+    network_to_dataframe,
+    traces_to_dataframe,
+)
 from si_toolkit.report.summary import worst_case_table
+from si_toolkit.viz import interactive
 from si_toolkit.viz.plots import plot_comparison, plot_group_delay, plot_magnitude, plot_phase
 
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
     from matplotlib.figure import Figure
 
+    from si_toolkit.core.compare import Comparison
     from si_toolkit.core.models import NetworkFile
     from si_toolkit.parsing import ParameterSpec
 
@@ -40,6 +49,13 @@ CONVENTIONS = (
     "loss, not only dissipation. Group delay is -(1/2π)·dφ/df. Frequencies are "
     "read in hertz whatever unit the file declares."
 )
+
+#: Chart width as a fraction of the page. A chart spanning a wide monitor is
+#: often harder to read than a narrower one, so the choice is offered.
+WIDTH_CHOICES: dict[str, float] = {"Full": 1.0, "Wide": 0.75, "Medium": 0.55}
+
+_MIN_FILES_TO_COMPARE = 2
+_MIN_PAIR_PORTS = 2
 
 
 # --------------------------------------------------------------- caching
@@ -60,8 +76,8 @@ def _load_upload(name: str, data: bytes) -> state.LoadOutcome:
 # --------------------------------------------------------------- sidebar
 
 
-def _sidebar() -> list[NetworkFile]:
-    """Render the file panel and return the networks the user selected."""
+def _sidebar() -> tuple[list[NetworkFile], int, float]:
+    """Render the file panel and the chart size controls."""
     st.sidebar.title("Signal Integrity Toolkit")
     st.sidebar.caption(f"version {__version__}")
 
@@ -104,10 +120,69 @@ def _sidebar() -> list[NetworkFile]:
             hide_index=True,
             width="stretch",
         )
-    return networks
+
+    height, width = _size_controls()
+    return networks, height, width
+
+
+def _size_controls() -> tuple[int, float]:
+    """Offer chart height and width, since no single size suits every screen."""
+    st.sidebar.divider()
+    st.sidebar.subheader("Chart size")
+
+    preset = st.sidebar.select_slider(
+        "Height",
+        options=list(interactive.HEIGHT_PRESETS),
+        value="Normal",
+        key="chart_height_preset",
+    )
+    height = interactive.HEIGHT_PRESETS[str(preset)]
+
+    if st.sidebar.checkbox("Set height exactly", key="chart_height_custom"):
+        height = int(
+            st.sidebar.number_input(
+                "Height in pixels",
+                min_value=200,
+                max_value=1400,
+                value=height,
+                step=20,
+                key="chart_height_px",
+            )
+        )
+
+    width_name = st.sidebar.radio(
+        "Width",
+        options=list(WIDTH_CHOICES),
+        index=0,
+        horizontal=True,
+        key="chart_width",
+    )
+    return height, WIDTH_CHOICES[str(width_name)]
 
 
 # ------------------------------------------------------------- utilities
+
+
+def _show_chart(figure: Any, width: float, *, key: str) -> None:
+    """Draw a Plotly figure, honouring the chosen page width."""
+    if width >= 1.0:
+        st.plotly_chart(figure, width="stretch", key=key)
+        return
+    left, _ = st.columns([width, 1.0 - width])
+    with left:
+        st.plotly_chart(figure, width="stretch", key=key)
+
+
+def _figure_bytes(figure: Figure) -> bytes:
+    """Render a matplotlib figure to PNG bytes."""
+    buffer = io.BytesIO()
+    figure.savefig(buffer, format="png", bbox_inches="tight")
+    return buffer.getvalue()
+
+
+def _download_png(figure: Figure, *, name: str, label: str = "Download chart (PNG)") -> None:
+    """Offer a matplotlib rendering of the same data as a file."""
+    st.download_button(label, data=_figure_bytes(figure), file_name=name, mime="image/png")
 
 
 def _parameter_picker(
@@ -130,7 +205,7 @@ def _parameter_picker(
 
 def _pairing_control(network: NetworkFile, *, key: str) -> list[tuple[int, int]] | None:
     """Offer the differential pairing, defaulting to consecutive ports."""
-    if network.n_ports % 2 != 0 or network.n_ports < 2:
+    if network.n_ports % 2 != 0 or network.n_ports < _MIN_PAIR_PORTS:
         return None
 
     default = state.default_pairs(network)
@@ -143,8 +218,6 @@ def _pairing_control(network: NetworkFile, *, key: str) -> list[tuple[int, int]]
         "well-behaved and incorrect answer.",
     )
     try:
-        from si_toolkit.parsing import parse_pairs
-
         return parse_pairs(text.split())
     except SIToolkitError as exc:
         st.warning(f"{exc} Using the default pairing instead.")
@@ -176,24 +249,17 @@ def _band_control(network: NetworkFile, *, key: str) -> NetworkFile:
         return network
 
 
-def _figure_bytes(figure: Figure) -> bytes:
-    """Render a figure to PNG bytes for a download button."""
-    buffer = io.BytesIO()
-    figure.savefig(buffer, format="png", bbox_inches="tight")
-    return buffer.getvalue()
-
-
 def _select_network(networks: list[NetworkFile], *, key: str) -> NetworkFile:
     """Let the user choose one of the loaded networks."""
     labels = [network.label for network in networks]
     chosen = st.selectbox("File", options=labels, key=key)
-    return networks[labels.index(chosen)]
+    return networks[labels.index(str(chosen))]
 
 
 # ------------------------------------------------------------- analyse tab
 
 
-def _analyze_tab(networks: list[NetworkFile]) -> None:
+def _analyze_tab(networks: list[NetworkFile], height: int, width: float) -> None:
     """Show the headline numbers and the charts for one file."""
     left, right = st.columns([1, 2])
 
@@ -202,7 +268,9 @@ def _analyze_tab(networks: list[NetworkFile]) -> None:
         banded = _band_control(network, key="analyze_band")
         specs = _parameter_picker(banded, key="analyze_params", default=["S11", "S21"])
         pairs = _pairing_control(banded, key="analyze_pairs")
-        kind = st.radio("Chart", options=["Magnitude", "Phase", "Group delay"], horizontal=True)
+        kind = str(
+            st.radio("Chart", options=["Magnitude", "Phase", "Group delay"], horizontal=True)
+        )
         as_loss = st.checkbox("Plot as positive loss") if kind == "Magnitude" else False
         unwrap = st.checkbox("Unwrap phase") if kind == "Phase" else False
 
@@ -222,18 +290,19 @@ def _analyze_tab(networks: list[NetworkFile]) -> None:
         st.info("Choose at least one parameter to plot.")
         return
 
-    figure = _build_chart(banded, specs, pairs, kind=kind, as_loss=as_loss, unwrap=unwrap)
-    if figure is not None:
-        st.pyplot(figure)
-        st.download_button(
-            "Download this chart (PNG)",
-            data=_figure_bytes(figure),
-            file_name=f"{banded.label}_{kind.lower().replace(' ', '_')}.png",
-            mime="image/png",
-        )
+    _render_analysis_chart(
+        banded,
+        specs,
+        pairs,
+        kind=kind,
+        as_loss=as_loss,
+        unwrap=unwrap,
+        height=height,
+        width=width,
+    )
 
 
-def _build_chart(
+def _render_analysis_chart(
     network: NetworkFile,
     specs: list[ParameterSpec],
     pairs: list[tuple[int, int]] | None,
@@ -241,8 +310,10 @@ def _build_chart(
     kind: str,
     as_loss: bool,
     unwrap: bool,
-) -> Figure | None:
-    """Build the requested chart, reporting any refusal in place of it."""
+    height: int,
+    width: float,
+) -> None:
+    """Draw the requested chart, reporting any refusal in place of it."""
     try:
         if kind == "Group delay":
             results = []
@@ -250,30 +321,36 @@ def _build_chart(
                 result, reason = state.delay_outcome(network, spec)
                 if reason is not None:
                     st.warning(f"**{spec.label}**: {reason}")
-                else:
+                elif result is not None:
                     results.append(result)
             if not results:
-                return None
-            return plot_group_delay(
-                [item for item in results if item is not None],
-                title=f"Group delay — {network.label}",
-            )
-
-        traces = state.build_traces(network, specs, pairs=pairs)
-        if kind == "Phase":
-            return plot_phase(traces, title=f"Phase — {network.label}", unwrap=unwrap)
-        return plot_magnitude(traces, title=f"Magnitude — {network.label}", as_loss=as_loss)
+                return
+            figure = interactive.group_delay_figure(results, height=height)
+            printable = plot_group_delay(results, title=f"Group delay - {network.label}")
+        else:
+            traces = state.build_traces(network, specs, pairs=pairs)
+            if kind == "Phase":
+                figure = interactive.phase_figure(traces, unwrap=unwrap, height=height)
+                printable = plot_phase(traces, title=f"Phase - {network.label}", unwrap=unwrap)
+            else:
+                figure = interactive.magnitude_figure(traces, as_loss=as_loss, height=height)
+                printable = plot_magnitude(
+                    traces, title=f"Magnitude - {network.label}", as_loss=as_loss
+                )
     except SIToolkitError as exc:
         st.error(str(exc))
-        return None
+        return
+
+    _show_chart(figure, width, key=f"analyze_chart_{kind}")
+    _download_png(printable, name=f"{network.label}_{kind.lower().replace(' ', '_')}.png")
 
 
 # ------------------------------------------------------------- compare tab
 
 
-def _compare_tab(networks: list[NetworkFile]) -> None:
-    """Overlay one parameter across files, asking before resampling."""
-    if len(networks) < 2:
+def _compare_tab(networks: list[NetworkFile], height: int, width: float) -> None:
+    """Overlay one parameter across files, with interpolation offered, not demanded."""
+    if len(networks) < _MIN_FILES_TO_COMPARE:
         st.info("Load at least two files to compare them.")
         return
 
@@ -284,7 +361,7 @@ def _compare_tab(networks: list[NetworkFile]) -> None:
         default=labels[:2],
         key="compare_files",
     )
-    if len(chosen) < 2:
+    if len(chosen) < _MIN_FILES_TO_COMPARE:
         st.info("Choose at least two files.")
         return
 
@@ -296,19 +373,18 @@ def _compare_tab(networks: list[NetworkFile]) -> None:
     if len(specs) > 1:
         st.caption(f"Comparing {spec.label}; a comparison takes one parameter at a time.")
 
-    interpolate = st.session_state.get("compare_interpolate", False)
-    outcome = state.compare_networks(selected, spec, interpolate=interpolate)
-
-    if outcome.needs_interpolation:
-        st.warning(outcome.error)
+    interpolate = bool(
         st.checkbox(
-            "Resample onto the coarsest shared axis",
+            "Interpolate onto a shared axis",
             key="compare_interpolate",
-            help="Off by default on purpose. Interpolating invents the points "
-            "between the ones that were measured, so it is something you ask "
-            "for rather than something that happens quietly.",
+            help="Off by default. The overlay never needs it. Turn it on only to "
+            "obtain a numeric difference where the files do not share "
+            "frequencies, accepting that the points between the measured ones "
+            "are then computed rather than measured.",
         )
-        return
+    )
+
+    outcome = state.compare_networks(selected, spec, interpolate=interpolate)
     if outcome.error is not None:
         st.error(outcome.error)
         return
@@ -317,34 +393,67 @@ def _compare_tab(networks: list[NetworkFile]) -> None:
     if comparison is None:  # pragma: no cover - guarded by outcome.error above
         return
 
-    if comparison.interpolated:
+    _compare_status(comparison, offer_interpolation=outcome.interpolation_would_help)
+
+    figure = interactive.comparison_figure(comparison, height=height)
+    if comparison.overlap_hz is not None and not comparison.aligned:
+        interactive.shaded_band(
+            figure, comparison.overlap_hz[0] / 1e9, comparison.overlap_hz[1] / 1e9
+        )
+    _show_chart(figure, width, key="compare_chart")
+
+    frame = comparison_to_dataframe(comparison)
+    first, second = st.columns(2)
+    with first:
+        st.download_button(
+            "Comparison table (CSV)",
+            data=frame.to_csv(index=False, float_format="%.9g").encode("utf-8"),
+            file_name=f"comparison_{spec.label}.csv",
+            mime="text/csv",
+            help="One row per frequency any file sampled, with empty cells where "
+            "that file has no sample.",
+        )
+    with second:
+        _download_png(
+            plot_comparison(comparison),
+            name=f"comparison_{spec.label}.png",
+            label="Comparison chart (PNG)",
+        )
+
+    with st.expander("Table, with blanks where a file has no sample"):
+        st.dataframe(frame.head(200), hide_index=True, width="stretch")
+
+
+def _compare_status(comparison: Comparison, *, offer_interpolation: bool) -> None:
+    """Say plainly what the comparison could and could not establish."""
+    if comparison.aligned:
         st.info(f"Resampled: {comparison.method}")
 
     worst = comparison.worst_difference_db()
     rms = comparison.rms_difference_db()
-    st.dataframe(
-        pd.DataFrame(
-            [
-                {
-                    "Against reference": label,
-                    "Worst deviation (dB)": round(worst[label], 3),
-                    "RMS deviation (dB)": round(rms[label], 3),
-                }
-                for label in worst
-            ]
-        ),
-        hide_index=True,
-        width="stretch",
+    rows = [
+        {
+            "Against reference": label,
+            "Worst deviation (dB)": "—" if worst[label] is None else round(worst[label] or 0.0, 3),
+            "RMS deviation (dB)": "—" if rms[label] is None else round(rms[label] or 0.0, 3),
+        }
+        for label in worst
+    ]
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+    st.caption(
+        f"The difference is defined at {comparison.defined_points} of "
+        f"{len(comparison.frequency)} frequencies: only where both files have a "
+        f"sample. Everywhere else it is blank, in the chart, the table and the export."
     )
 
-    figure = plot_comparison(comparison)
-    st.pyplot(figure)
-    st.download_button(
-        "Download this comparison (PNG)",
-        data=_figure_bytes(figure),
-        file_name=f"comparison_{spec.label}.png",
-        mime="image/png",
-    )
+    if offer_interpolation:
+        st.warning(
+            "These files share a frequency range but no sampled frequencies, so no "
+            "difference between them is defined anywhere. The overlay above is "
+            "unaffected. Tick **Interpolate onto a shared axis** to resample and "
+            "obtain one."
+        )
 
 
 # -------------------------------------------------------------- export tab
@@ -397,7 +506,8 @@ def _report_archive(network: NetworkFile) -> bytes:
     """Build the report folder in memory, as a zip."""
     summary = state.summarize_network(network)
     reflections = state.build_traces(
-        network, [spec for spec in state.available_parameters(network) if spec.m == spec.n][:4]
+        network,
+        [spec for spec in state.available_parameters(network) if spec.m == spec.n][:4],
     )
 
     buffer = io.BytesIO()
@@ -409,7 +519,7 @@ def _report_archive(network: NetworkFile) -> bytes:
         )
         archive.writestr(
             "reflection.png",
-            _figure_bytes(plot_magnitude(reflections, title=f"Reflection — {network.label}")),
+            _figure_bytes(plot_magnitude(reflections, title=f"Reflection - {network.label}")),
         )
         if network.n_ports > 1:
             transmissions = state.build_traces(
@@ -417,13 +527,13 @@ def _report_archive(network: NetworkFile) -> bytes:
                 [
                     spec
                     for spec in state.available_parameters(network)
-                    if spec.n == 1 and spec.m != 1
+                    if spec.n == 1 and spec.m != 1 and spec.mode is None
                 ],
             )
             archive.writestr(
                 "transmission.png",
                 _figure_bytes(
-                    plot_magnitude(transmissions, title=f"Transmission — {network.label}")
+                    plot_magnitude(transmissions, title=f"Transmission - {network.label}")
                 ),
             )
             archive.writestr(
@@ -438,13 +548,9 @@ def _report_archive(network: NetworkFile) -> bytes:
 
 def main() -> None:
     """Render the whole page."""
-    st.set_page_config(
-        page_title="Signal Integrity Toolkit",
-        page_icon="〜",
-        layout="wide",
-    )
+    st.set_page_config(page_title="Signal Integrity Toolkit", page_icon="〜", layout="wide")
 
-    networks = _sidebar()
+    networks, height, width = _sidebar()
 
     if not networks:
         st.title("Signal Integrity Toolkit")
@@ -458,9 +564,9 @@ def main() -> None:
 
     analyze, compare, export = st.tabs(["Analyze", "Compare", "Export"])
     with analyze:
-        _analyze_tab(networks)
+        _analyze_tab(networks, height, width)
     with compare:
-        _compare_tab(networks)
+        _compare_tab(networks, height, width)
     with export:
         _export_tab(networks)
 

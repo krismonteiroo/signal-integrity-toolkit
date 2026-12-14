@@ -31,7 +31,7 @@ from si_toolkit.core.groupdelay import GroupDelayResult, group_delay
 from si_toolkit.core.mixedmode import to_mixed_mode
 from si_toolkit.core.models import NetworkFile
 from si_toolkit.core.sparam import ParameterTrace, trace
-from si_toolkit.errors import AnalysisError, IncompatibleGridError, SIToolkitError
+from si_toolkit.errors import AnalysisError, SIToolkitError
 from si_toolkit.io.loader import load_network
 from si_toolkit.parsing import ParameterSpec
 from si_toolkit.report.summary import NetworkSummary, summarize
@@ -87,14 +87,16 @@ class LoadOutcome:
 class ComparisonOutcome:
     """The result of trying to compare several networks.
 
-    Carries a third state the command line does not need: a comparison that
-    *would* work if the user agreed to interpolate. The page uses it to offer
-    that choice instead of simply refusing.
+    An overlay almost always succeeds, since it needs no common axis. What may
+    be missing is the *numeric difference*, which exists only at frequencies
+    both files sampled. ``interpolation_would_help`` tells the page when
+    offering to resample would turn a blank difference into a real one, so the
+    choice can be presented rather than demanded.
     """
 
     comparison: Comparison | None = None
     error: str | None = None
-    needs_interpolation: bool = False
+    interpolation_would_help: bool = False
 
     @property
     def ok(self) -> bool:
@@ -314,12 +316,12 @@ def compare_networks(
     *,
     interpolate: bool = False,
 ) -> ComparisonOutcome:
-    """Compare one parameter across networks, reporting what blocked it.
+    """Compare one parameter across networks.
 
-    When the only obstacle is that the grids differ, the outcome says so
-    through ``needs_interpolation`` so the page can offer the choice rather
-    than just refusing. Nothing is resampled unless ``interpolate`` is true,
-    which is the same rule the command line applies.
+    The overlay does not need a common axis, so this succeeds for files swept
+    over different ranges or with different step sizes. The numeric difference
+    may still be blank, in part or entirely, and when resampling would supply
+    one the outcome says so instead of the page demanding it up front.
     """
     if spec.mode is not None:
         return ComparisonOutcome(
@@ -331,11 +333,15 @@ def compare_networks(
         )
 
     try:
-        result = compare(networks, spec.m, spec.n, interpolate=interpolate)
+        result = compare(networks, spec.m, spec.n, align="interpolate" if interpolate else "none")
     except SIToolkitError as exc:
-        blocked_on_grids = isinstance(exc, IncompatibleGridError) and not interpolate
-        return ComparisonOutcome(
-            error=str(exc),
-            needs_interpolation=blocked_on_grids and "do not overlap" not in str(exc),
-        )
-    return ComparisonOutcome(comparison=result)
+        return ComparisonOutcome(error=str(exc))
+
+    return ComparisonOutcome(
+        comparison=result,
+        interpolation_would_help=(
+            not result.aligned
+            and not result.has_numeric_difference
+            and result.overlap_hz is not None
+        ),
+    )

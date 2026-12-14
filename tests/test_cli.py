@@ -15,10 +15,12 @@ import io
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from si_toolkit import __version__
 from si_toolkit.cli.main import build_parser, main
+from si_toolkit.core.reference import uniform_line_network
 from si_toolkit.parsing import ArgumentError, ParameterSpec, parse_pairs, parse_parameter
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data" / "synthetic"
@@ -178,14 +180,53 @@ def test_compare_reports_the_deviation() -> None:
     assert code == 0
     assert "line_ideal_10mm" in text
     assert "1.091 dB worst" in text
-    assert "none, the axes already matched" in text
+    assert "none, every trace on its own axis" in text
 
 
-def test_compare_refuses_mismatched_axes(capsys: pytest.CaptureFixture[str]) -> None:
-    code, _ = run("compare", IDEAL, COUPLED)
+def test_compare_handles_mismatched_axes_without_refusing() -> None:
+    """Different sweeps are overlaid; only the numeric difference is limited."""
+    code, text = run("compare", IDEAL, COUPLED)
 
-    assert code == 1
-    assert "--interpolate" in capsys.readouterr().err
+    assert code == 0
+    assert "none, every trace on its own axis" in text
+    assert "Difference defined at" in text
+
+
+def test_compare_says_when_no_difference_is_definable(tmp_path: Path) -> None:
+    """Two sweeps sharing no sampled frequency produce a blank difference.
+
+    The step sizes here are chosen so the grids never coincide, which is the
+    normal situation between two instruments and the reason the difference has
+    to be allowed to be empty.
+    """
+    offset = _write_offset_sweep(tmp_path)
+
+    code, text = run("compare", IDEAL, str(offset))
+
+    assert code == 0
+    assert "share no sampled frequency" in text
+    assert "--interpolate" in text
+
+
+def test_compare_can_still_interpolate_on_request(tmp_path: Path) -> None:
+    offset = _write_offset_sweep(tmp_path)
+
+    code, text = run("compare", IDEAL, str(offset), "--interpolate")
+
+    assert code == 0
+    assert "coarsest shared axis" in text
+    assert "dB worst" in text
+
+
+def _write_offset_sweep(tmp_path: Path) -> Path:
+    """Write a line swept on a grid that shares no frequency with the shipped ones."""
+    # Offset by half of the shipped 50 MHz step, so the two grids interleave
+    # and never land on the same frequency, which is the usual situation
+    # between two instruments.
+    f_hz = np.arange(1, 301, dtype=np.float64) * 50e6 + 25e6
+    network = uniform_line_network(f_hz, length_m=0.010, eps_eff=3.6, name="offset")
+    network.write_touchstone("offset", dir=str(tmp_path), form="ri")
+    return tmp_path / "offset.s2p"
 
 
 def test_compare_interpolates_when_told_to() -> None:

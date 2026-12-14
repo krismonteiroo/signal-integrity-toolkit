@@ -86,9 +86,12 @@ def build_parser() -> argparse.ArgumentParser:
         "compare",
         help="overlay one parameter across several files",
         description=(
-            "Compare one S-parameter across several files. Files swept over different "
-            "frequency grids are refused unless --interpolate is given, because "
-            "resampling silently would invent most of the points."
+            "Compare one S-parameter across several files. Files swept over "
+            "different ranges or step sizes are overlaid as they are, each on its "
+            "own axis, with nothing resampled. The numeric difference is reported "
+            "only at frequencies both files actually sampled, and is blank "
+            "elsewhere. Use --interpolate to resample onto a shared axis when a "
+            "difference is wanted and the sweeps do not line up."
         ),
     )
     compare.add_argument(
@@ -104,7 +107,11 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument(
         "--interpolate",
         action="store_true",
-        help="resample onto the coarsest shared frequency axis when the grids differ",
+        help=(
+            "resample onto the coarsest shared axis so a difference can be computed "
+            "where the sweeps do not share frequencies; off by default, since it "
+            "invents the points between the ones that were measured"
+        ),
     )
     compare.add_argument(
         "--coords",

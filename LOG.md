@@ -4,6 +4,56 @@ Session continuation log. Newest entries at the top.
 
 ---
 
+## 2026-12-14 — Interactive charts and comparison across different ranges
+
+**Status:** 389 tests passing, 339 of them without the optional extra. Ruff,
+format and mypy --strict clean. Nothing pushed; no remote.
+
+Kris rejected the first GUI on three specific points, all addressed.
+
+**1. Charts are interactive.** `viz/interactive.py` builds Plotly figures with
+hover, zoom, pan and legend isolation. `viz/plots.py` stays exactly as it was
+and still renders every PNG, report and file export, so the CLI is untouched.
+Both consume the same `ParameterTrace`, so no arithmetic is duplicated; only
+the drawing differs.
+
+**2. Comparison no longer demands a common axis.** This was the substantial
+change, and the right one. The old behaviour refused outright unless the grids
+matched or interpolation was requested. Now:
+
+- the **overlay never resamples** - every trace is drawn on the axis it was
+  measured on, so two files over different bands sit side by side;
+- the **numeric difference** is reported on the union of the axes and is
+  **blank** wherever it is not defined: outside the shared range, and at any
+  frequency only one file sampled;
+- **interpolation is an option**, recorded in the result when used.
+
+The constraint that shaped it, checked before designing rather than after:
+across all 21 measured/reference pairs on disk, the grids share *zero* exact
+frequency points, 12.498 MHz against 40.600 MHz steps. So a difference between
+them genuinely does not exist until somebody interpolates, and saying so is
+more useful than refusing to draw anything.
+
+Blanks propagate everywhere: `connectgaps=False` so a Plotly line simply stops,
+matplotlib breaks at NaN for the same reason, and
+`comparison_to_dataframe` writes empty CSV fields rather than zeros or
+forward-filled values.
+
+**3. Chart size is adjustable.** Height by preset or exact pixel count, width
+as full, wide or medium. The default dropped to 420 px from the old
+1300x780 px matplotlib render, which was the actual complaint.
+
+**Test fallout, all intentional.** Fifteen tests encoded the old contract and
+were rewritten to the new one; mypy caught a call site comparing the now
+optional `worst_difference_db()` without narrowing. Nine new tests cover the
+blank-gap behaviour specifically, fifteen the Plotly layer, five the size
+controls and the union export.
+
+**Still open, unchanged.** CI has never executed. Nothing is pushed or
+published.
+
+---
+
 ## 2026-12-14 — History rewritten: measured data purged, trailers removed
 
 **Status:** 350 tests passing, ruff and mypy --strict clean, working tree

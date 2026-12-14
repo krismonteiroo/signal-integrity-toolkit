@@ -262,15 +262,29 @@ def plot_comparison(comparison: Comparison, *, title: str | None = None) -> Figu
 
     heading = title
     if heading is None:
-        how = " (interpolated)" if comparison.interpolated else ""
+        how = " (interpolated)" if comparison.aligned else ""
         heading = f"{comparison.reference.name} comparison{how}"
 
     _finish(top, title=heading, xlabel="", ylabel="Magnitude (dB)", legend=True)
 
+    # Differences sit on the union axis and are NaN wherever they are not
+    # defined. Matplotlib breaks the line at a NaN, so the gaps draw
+    # themselves: no line appears where no comparison exists.
     ghz = comparison.frequency.ghz
     for label, difference in comparison.difference_db().items():
         bottom.plot(ghz, difference, label=f"{label} - {comparison.reference.network_label}")
     bottom.axhline(0.0, color="black", linewidth=0.8, alpha=0.5)
+
+    if not comparison.has_numeric_difference:
+        bottom.text(
+            0.5,
+            0.5,
+            "no shared frequency points: a difference needs interpolation",
+            transform=bottom.transAxes,
+            ha="center",
+            va="center",
+            fontsize="small",
+        )
 
     _finish(
         bottom,

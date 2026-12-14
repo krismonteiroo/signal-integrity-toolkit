@@ -300,18 +300,19 @@ def test_networks_on_one_axis_compare_without_asking() -> None:
 
     assert outcome.ok
     assert outcome.comparison is not None
-    assert not outcome.comparison.interpolated
-    assert not outcome.needs_interpolation
+    assert not outcome.comparison.aligned
+    assert not outcome.interpolation_would_help
 
 
-def test_mismatched_axes_offer_interpolation_instead_of_only_refusing() -> None:
-    """The browser can ask, where the command line can only decline."""
+def test_mismatched_axes_still_produce_an_overlay() -> None:
+    """Different sweeps no longer block a comparison; they only limit the difference."""
     outcome = state.compare_networks([load(IDEAL), load(COUPLED)], ParameterSpec(2, 1))
 
-    assert not outcome.ok
-    assert outcome.needs_interpolation
-    assert outcome.error is not None
-    assert "different frequency axes" in outcome.error
+    assert outcome.ok
+    assert outcome.error is None
+    assert outcome.comparison is not None
+    assert not outcome.comparison.aligned
+    assert [len(item.frequency) for item in outcome.comparison.traces] == [400, 200]
 
 
 def test_accepting_interpolation_produces_the_comparison() -> None:
@@ -321,11 +322,11 @@ def test_accepting_interpolation_produces_the_comparison() -> None:
 
     assert outcome.ok
     assert outcome.comparison is not None
-    assert outcome.comparison.interpolated
+    assert outcome.comparison.aligned
 
 
 def test_sweeps_that_do_not_overlap_are_not_offered_interpolation() -> None:
-    """Offering a choice that cannot work is worse than refusing outright."""
+    """Offering a choice that cannot work is worse than not offering it."""
     low = NetworkFile(
         uniform_line_network(np.linspace(1e9, 2e9, 50), length_m=0.01, eps_eff=3.6),
         Path("low.s2p"),
@@ -339,10 +340,11 @@ def test_sweeps_that_do_not_overlap_are_not_offered_interpolation() -> None:
 
     outcome = state.compare_networks([low, high], ParameterSpec(2, 1))
 
-    assert not outcome.ok
-    assert not outcome.needs_interpolation
-    assert outcome.error is not None
-    assert "do not overlap" in outcome.error
+    assert outcome.ok, "an overlay of two disjoint sweeps is still a valid picture"
+    assert not outcome.interpolation_would_help, "nothing can bridge sweeps that never meet"
+    assert outcome.comparison is not None
+    assert not outcome.comparison.has_numeric_difference
+    assert outcome.comparison.overlap_hz is None
 
 
 def test_comparing_a_mixed_mode_parameter_is_declined_with_guidance() -> None:

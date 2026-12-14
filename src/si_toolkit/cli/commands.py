@@ -24,8 +24,8 @@ from si_toolkit.core.sparam import ParameterTrace, trace
 from si_toolkit.errors import AnalysisError
 from si_toolkit.io.loader import load_network, load_networks
 from si_toolkit.report.exporters import (
+    comparison_to_dataframe,
     network_to_dataframe,
-    traces_to_dataframe,
     write_csv,
     write_json,
 )
@@ -90,7 +90,7 @@ def run_compare(args: argparse.Namespace, out: TextIO) -> int:
         networks,
         spec.m,
         spec.n,
-        interpolate=args.interpolate,
+        align="interpolate" if args.interpolate else "none",
         coords=args.coords,
         kind=args.kind,
     )
@@ -104,19 +104,35 @@ def run_compare(args: argparse.Namespace, out: TextIO) -> int:
     )
     out.write(
         f"  {'Resampling':<{_LABEL_WIDTH}}"
-        f"{result.method if result.interpolated else 'none, the axes already matched'}\n"
+        f"{result.method if result.aligned else 'none, every trace on its own axis'}\n"
+    )
+    out.write(
+        f"  {'Difference defined at':<{_LABEL_WIDTH}}"
+        f"{result.defined_points} of {len(result.frequency)} frequencies\n"
     )
 
-    out.write("\n  Deviation from the reference:\n")
-    worst = result.worst_difference_db()
-    rms = result.rms_difference_db()
-    for label in worst:
+    if not result.has_numeric_difference:
         out.write(
-            f"    {label:<{_LABEL_WIDTH}}{worst[label]:7.3f} dB worst, {rms[label]:6.3f} dB rms\n"
+            "\n  These files share no sampled frequency, so no difference between\n"
+            "  them is defined anywhere. The overlay is still valid: every trace is\n"
+            "  drawn where it was actually measured. Pass --interpolate to resample\n"
+            "  onto the coarsest shared axis and obtain a difference.\n"
         )
+    else:
+        out.write("\n  Deviation from the reference, where it is defined:\n")
+        worst = result.worst_difference_db()
+        rms = result.rms_difference_db()
+        for label in worst:
+            peak, mean = worst[label], rms[label]
+            if peak is None or mean is None:
+                out.write(f"    {label:<{_LABEL_WIDTH}}no frequency shared with the reference\n")
+            else:
+                out.write(f"    {label:<{_LABEL_WIDTH}}{peak:7.3f} dB worst, {mean:6.3f} dB rms\n")
 
     if args.csv is not None:
-        out.write(f"\n  Wrote {write_csv(traces_to_dataframe(result.traces), args.csv)}\n")
+        # The union-grid export, so files on different axes still produce a
+        # table, with empty cells wherever a file has no sample.
+        out.write(f"\n  Wrote {write_csv(comparison_to_dataframe(result), args.csv)}\n")
     if args.plot is not None:
         out.write(f"  Wrote {save_figure(plot_comparison(result), args.plot)}\n")
 

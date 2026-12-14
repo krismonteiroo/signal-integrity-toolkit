@@ -95,26 +95,44 @@ def test_comparison_needs_at_least_two_networks(ideal_line: NetworkFile) -> None
 # ------------------------------------------------------- refusing to guess
 
 
-def test_mismatched_axes_are_refused_by_default() -> None:
+def test_mismatched_axes_are_overlaid_rather_than_refused() -> None:
+    """Different sweeps are a normal thing to compare, so nothing is refused."""
     networks = [line_on(FINE, label="simulated"), line_on(OFFSET, label="measured")]
 
-    with pytest.raises(IncompatibleGridError, match="different frequency axes"):
-        compare(networks, 2, 1)
+    result = compare(networks, 2, 1)
+
+    assert not result.aligned
+    assert [len(item.frequency) for item in result.traces] == [len(FINE), len(OFFSET)]
 
 
-def test_the_refusal_says_how_to_proceed() -> None:
-    networks = [line_on(FINE, label="simulated"), line_on(OFFSET, label="measured")]
+def test_each_trace_keeps_the_axis_it_was_measured_on() -> None:
+    """Nothing is resampled, so every point drawn is a point that was sampled."""
+    fine, offset = line_on(FINE, label="fine"), line_on(OFFSET, label="offset")
 
-    with pytest.raises(IncompatibleGridError, match="--interpolate"):
-        compare(networks, 2, 1)
+    result = compare([fine, offset], 2, 1)
+
+    assert result.traces[0].frequency.matches(fine.frequency)
+    assert result.traces[1].frequency.matches(offset.frequency)
 
 
 def test_disjoint_sweeps_cannot_be_rescued_by_interpolation() -> None:
     low = line_on(np.linspace(1e9, 2e9, 50), label="low")
     high = line_on(np.linspace(10e9, 20e9, 50), label="high")
 
-    with pytest.raises(IncompatibleGridError, match="do not overlap"):
-        compare([low, high], 2, 1, interpolate=True)
+    with pytest.raises(IncompatibleGridError, match="share no frequencies"):
+        compare([low, high], 2, 1, align="interpolate")
+
+
+def test_disjoint_sweeps_can_still_be_overlaid() -> None:
+    """A picture of two unrelated bands is legitimate; only the difference is not."""
+    low = line_on(np.linspace(1e9, 2e9, 50), label="low")
+    high = line_on(np.linspace(10e9, 20e9, 50), label="high")
+
+    result = compare([low, high], 2, 1)
+
+    assert len(result) == 2
+    assert result.overlap_hz is None
+    assert not result.has_numeric_difference
 
 
 def test_different_reference_impedances_are_refused() -> None:
@@ -144,7 +162,7 @@ def test_a_sliver_of_overlap_is_refused() -> None:
     low = line_on(np.linspace(1e9, 5e9, 41), label="low")
     high = line_on(np.linspace(5e9, 10e9, 51), label="high")
 
-    with pytest.raises(AnalysisError, match="too few to compare"):
+    with pytest.raises(AnalysisError, match="too few to interpolate onto"):
         resample_to_common_grid([low, high])
 
 
@@ -156,7 +174,7 @@ def test_networks_on_one_axis_are_compared_without_interpolation(
 ) -> None:
     result = compare([ideal_line, lossy_line], 2, 1)
 
-    assert not result.interpolated
+    assert not result.aligned
     assert result.method is None
     assert len(result) == 2
     assert result.labels == ["line_ideal_10mm", "line_lossy_10mm"]
@@ -189,8 +207,14 @@ def test_rms_difference_is_smaller_than_the_worst_case(
 ) -> None:
     result = compare([ideal_line, lossy_line], 2, 1)
     label = "line_lossy_10mm"
+    rms = result.rms_difference_db()[label]
+    worst = result.worst_difference_db()[label]
 
-    assert result.rms_difference_db()[label] < result.worst_difference_db()[label]
+    # Both are optional now, because a comparison may define nothing at all.
+    # Here they must be present, and asserting that is the point.
+    assert rms is not None
+    assert worst is not None
+    assert rms < worst
 
 
 def test_comparison_rejects_a_port_the_networks_do_not_have(
@@ -203,7 +227,10 @@ def test_comparison_rejects_a_port_the_networks_do_not_have(
 def test_comparison_repr_states_how_it_was_done(
     ideal_line: NetworkFile, lossy_line: NetworkFile
 ) -> None:
-    assert "same axis" in repr(compare([ideal_line, lossy_line], 2, 1))
+    text = repr(compare([ideal_line, lossy_line], 2, 1))
+
+    assert "own axes" in text
+    assert "defined at 400 of 400 points" in text
 
 
 # --------------------------------------------------- explicit interpolation
@@ -244,9 +271,9 @@ def test_the_target_axis_stays_inside_the_shared_range() -> None:
 def test_comparison_records_that_it_interpolated() -> None:
     networks = [line_on(FINE, label="simulated"), line_on(OFFSET, label="measured")]
 
-    result = compare(networks, 2, 1, interpolate=True)
+    result = compare(networks, 2, 1, align="interpolate")
 
-    assert result.interpolated
+    assert result.aligned
     assert result.method is not None
     assert "coarsest" in result.method
     assert "interpolated" in repr(result)
@@ -295,9 +322,128 @@ def test_polar_interpolation_beats_cartesian_on_a_fast_rotating_phase() -> None:
     assert polar_error < cartesian_error
 
 
-def test_difference_requires_a_shared_axis() -> None:
+def test_difference_across_axes_is_blank_where_undefined() -> None:
+    """Subtracting traces on different axes yields gaps, not an exception."""
     fine = trace(line_on(FINE, label="fine"), 2, 1)
     coarse = trace(line_on(COARSE, label="coarse"), 2, 1)
 
-    with pytest.raises(IncompatibleGridError, match="not on the same frequency axis"):
-        magnitude_difference_db(fine, coarse)
+    difference = magnitude_difference_db(fine, coarse)
+
+    assert np.isnan(difference).any(), "the fine-only points must be blank"
+    assert np.isfinite(difference).any(), "the shared points must not be"
+
+
+# ------------------------------- comparing across different ranges
+
+
+def interleaved(step_hz: float, offset_hz: float, count: int) -> np.ndarray:
+    """Return a sweep offset from the FINE grid so the two never coincide."""
+    return np.arange(1, count + 1, dtype=np.float64) * step_hz + offset_hz
+
+
+def test_the_union_axis_holds_every_frequency_either_file_sampled() -> None:
+    fine = line_on(FINE, label="fine")
+    offset = line_on(interleaved(50e6, 25e6, 300), label="offset")
+
+    result = compare([fine, offset], 2, 1)
+
+    assert len(result.frequency) == len(FINE) + 300
+    assert result.frequency.start_hz == pytest.approx(FINE[0])
+
+
+def test_a_file_is_blank_at_frequencies_it_did_not_sample() -> None:
+    """The column for each file carries its own samples and nothing invented."""
+    fine = line_on(FINE, label="fine")
+    offset = line_on(interleaved(50e6, 25e6, 300), label="offset")
+
+    magnitudes = compare([fine, offset], 2, 1).magnitude_db
+
+    assert np.count_nonzero(np.isfinite(magnitudes["fine"])) == len(FINE)
+    assert np.count_nonzero(np.isfinite(magnitudes["offset"])) == 300
+
+
+def test_no_difference_exists_between_interleaved_sweeps() -> None:
+    """Two instruments whose grids never coincide cannot be subtracted at all."""
+    fine = line_on(FINE, label="fine")
+    offset = line_on(interleaved(50e6, 25e6, 300), label="offset")
+
+    result = compare([fine, offset], 2, 1)
+
+    assert result.defined_points == 0
+    assert not result.has_numeric_difference
+    assert np.all(np.isnan(result.difference_db()["offset"]))
+    assert result.worst_difference_db()["offset"] is None
+    assert result.rms_difference_db()["offset"] is None
+
+
+def test_a_difference_exists_only_where_both_files_sampled() -> None:
+    """The half-density grid shares every other point, so the gaps interleave."""
+    fine = line_on(FINE, label="fine")
+    half = line_on(FINE[1::2], label="half")
+
+    result = compare([fine, half], 2, 1)
+    difference = result.difference_db()["half"]
+
+    assert result.defined_points == len(FINE[1::2])
+    assert np.isnan(difference[0]), "a fine-only point must be blank"
+    assert np.isfinite(difference[1]), "a shared point must not be"
+
+
+def test_everything_outside_the_shared_range_is_blank() -> None:
+    """Below and above the overlap there is nothing to compare against."""
+    wide = line_on(FINE, label="wide")
+    narrow = line_on(FINE[(FINE >= 5e9) & (FINE <= 10e9)], label="narrow")
+
+    result = compare([wide, narrow], 2, 1)
+    difference = result.difference_db()["narrow"]
+    hz = result.frequency.hz
+
+    assert np.all(np.isnan(difference[hz < 5e9]))
+    assert np.all(np.isnan(difference[hz > 10e9]))
+    assert np.all(np.isfinite(difference[(hz >= 5e9) & (hz <= 10e9)]))
+
+
+def test_statistics_use_only_the_frequencies_that_are_defined() -> None:
+    """A worst case must not be diluted or inflated by the blanks around it."""
+    wide = line_on(FINE, label="wide")
+    narrow = line_on(FINE[(FINE >= 5e9) & (FINE <= 10e9)], length_m=0.050, label="narrow")
+
+    result = compare([wide, narrow], 2, 1)
+    difference = result.difference_db()["narrow"]
+    defined = difference[np.isfinite(difference)]
+
+    assert result.worst_difference_db()["narrow"] == pytest.approx(np.max(np.abs(defined)))
+    assert result.rms_difference_db()["narrow"] == pytest.approx(np.sqrt(np.mean(defined**2)))
+
+
+def test_opting_into_interpolation_fills_the_shared_range() -> None:
+    """The escape hatch: resampling makes a difference exist, and says it did."""
+    fine = line_on(FINE, label="fine")
+    offset = line_on(interleaved(50e6, 25e6, 300), label="offset")
+
+    result = compare([fine, offset], 2, 1, align="interpolate")
+
+    assert result.aligned
+    assert result.has_numeric_difference
+    assert np.all(np.isfinite(result.difference_db()["offset"]))
+
+
+def test_identical_axes_need_no_alignment_and_define_everything() -> None:
+    fine, same = line_on(FINE, label="a"), line_on(FINE, label="b")
+
+    result = compare([fine, same], 2, 1)
+
+    assert not result.aligned
+    assert result.defined_points == len(FINE)
+    assert result.worst_difference_db()["b"] == pytest.approx(0.0)
+
+
+def test_the_union_merges_frequencies_that_differ_only_by_rounding() -> None:
+    """A decimal round trip through two files must not double the axis."""
+    exact = line_on(FINE, label="exact")
+    rounded = line_on(FINE * (1.0 + 1e-12), label="rounded")
+
+    result = compare([exact, rounded], 2, 1)
+
+    assert len(result.frequency) == len(FINE)
+    assert result.defined_points == len(FINE)
