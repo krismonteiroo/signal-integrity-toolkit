@@ -136,8 +136,8 @@ def test_gaps_are_never_bridged(ideal: NetworkFile, lossy: NetworkFile) -> None:
     assert all(item.connectgaps is False for item in figure.data)
 
 
-def test_an_undefined_difference_is_explained_on_the_chart() -> None:
-    """An empty panel invites the reader to assume a bug; a sentence does not."""
+def test_an_undefined_difference_leaves_the_panel_out_entirely() -> None:
+    """An empty panel occupies the space a reader is looking at and says nothing."""
     fine = NetworkFile(
         uniform_line_network(
             np.arange(1, 401, dtype=np.float64) * 50e6, length_m=0.01, eps_eff=3.6
@@ -155,10 +155,11 @@ def test_an_undefined_difference_is_explained_on_the_chart() -> None:
     comparison = compare([fine, offset], 2, 1)
 
     figure = interactive.comparison_figure(comparison)
-    notes = [note.text for note in figure.layout.annotations]
 
     assert not comparison.has_numeric_difference
-    assert any("no difference is defined" in str(note) for note in notes)
+    # One panel, not two: there is no second axis to put a difference on.
+    assert len(figure.data) == 2, "only the two overlays, no difference trace"
+    assert figure.layout.yaxis.title.text == "Magnitude (dB)"
 
 
 def test_the_difference_carries_its_blanks_onto_the_chart(

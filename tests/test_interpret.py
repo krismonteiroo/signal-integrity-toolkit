@@ -27,6 +27,12 @@ from si_toolkit.core.interpret import (
     fit_loss_mechanisms,
     ripple_period_hz,
 )
+from si_toolkit.core.metrics import (
+    check_passivity,
+    check_reciprocity,
+    fit_attenuation,
+    loss_at_nyquist,
+)
 from si_toolkit.core.models import NetworkFile
 from si_toolkit.core.reference import SPEED_OF_LIGHT, uniform_line_network
 from si_toolkit.core.sparam import insertion_loss_db, magnitude_db
@@ -328,3 +334,135 @@ def test_a_one_port_is_described_without_a_transmission() -> None:
 
     assert "Match" in topics(observations)
     assert "Loss" not in topics(observations)
+
+
+# ----------------------------------------------- is the file trustworthy
+
+
+def test_a_clean_file_raises_no_quality_complaint() -> None:
+    """A report that lists everything that is fine buries what is not."""
+    network = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+
+    assert "File quality" not in topics(describe_network(network))
+
+
+def test_a_file_that_gains_power_is_reported() -> None:
+    """A passive structure cannot deliver more power than it receives."""
+    base = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+    hot = base.network.copy()
+    hot.s = hot.s * 1.05  # 5% too much everywhere
+    network = NetworkFile(hot, Path("hot.s2p"), label="hot")
+
+    report = check_passivity(network.s_matrix, network.frequency.hz)
+    finding = finding_for(describe_network(network), "File quality")
+
+    assert not report.is_passive
+    assert report.worst > 1.0
+    assert "not passive" in finding
+
+
+def test_a_file_that_transmits_differently_each_way_is_reported() -> None:
+    """Reciprocity holds for passive materials, so a gap is a measurement issue."""
+    base = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+    skewed = base.network.copy()
+    # Scaled down, not up: scaling up would also break passivity and the
+    # passivity complaint would mask the one being tested.
+    skewed.s[:, 0, 1] = skewed.s[:, 0, 1] * 0.98
+    network = NetworkFile(skewed, Path("skewed.s2p"), label="skewed")
+
+    report = check_reciprocity(network.s_matrix, network.frequency.hz)
+    quality = [item.finding for item in describe_network(network) if item.topic == "File quality"]
+
+    assert not report.is_reciprocal
+    assert check_passivity(network.s_matrix, network.frequency.hz).is_passive
+    assert any("differs between the two directions" in finding for finding in quality)
+
+
+def test_a_synthetic_line_is_passive_and_reciprocal() -> None:
+    network = load_network(DATA_DIR / "line_mismatched_50mm.s2p")
+
+    assert check_passivity(network.s_matrix, network.frequency.hz).is_passive
+    assert check_reciprocity(network.s_matrix, network.frequency.hz).is_reciprocal
+
+
+# ------------------------------------------ normalized and framed loss
+
+
+def test_loss_is_also_reported_per_nanosecond_of_delay() -> None:
+    """The lossy line is 1.091 dB over 63.289 ps, so 17.24 dB/ns."""
+    network = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+
+    finding = finding_for(describe_network(network), "Loss, normalized")
+
+    assert "dB per nanosecond" in finding
+    assert "17.2" in finding
+
+
+def test_the_loss_is_quoted_at_nyquist_of_common_rates() -> None:
+    network = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+
+    pairs = loss_at_nyquist(
+        network.frequency.hz, insertion_loss_db(network, output=2, input_port=1)
+    )
+    rates = [rate for rate, _ in pairs]
+
+    assert rates == [10, 16, 25, 28]  # 56 Gbps needs 28 GHz, beyond this file
+    assert all(0.0 < value < 2.0 for _, value in pairs)
+
+
+def test_rates_beyond_the_measured_band_are_not_extrapolated() -> None:
+    """Quoting a loss the file does not cover would be inventing it."""
+    network = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+
+    pairs = loss_at_nyquist(
+        network.frequency.hz, insertion_loss_db(network, output=2, input_port=1)
+    )
+
+    assert 56 not in [rate for rate, _ in pairs]
+    assert network.frequency.stop_hz < 56e9 / 2
+
+
+# ------------------------------------------------ insertion loss deviation
+
+
+def test_a_smooth_line_has_almost_no_deviation() -> None:
+    """The lossy line is pure attenuation, so nothing should be left over."""
+    network = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+
+    fit = fit_attenuation(network.frequency.hz, insertion_loss_db(network, output=2, input_port=1))
+
+    assert fit.quality > 0.999
+    assert fit.rms_db < 0.01
+    assert "structure is clean" in finding_for(describe_network(network), "Loss deviation")
+
+
+def test_a_resonator_leaves_a_large_deviation() -> None:
+    """A null is exactly the kind of structure the fitted trend cannot absorb."""
+    smooth = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+    resonant = load_network(DATA_DIR / "resonator_stub_10ghz.s2p")
+
+    clean = fit_attenuation(smooth.frequency.hz, insertion_loss_db(smooth, output=2, input_port=1))
+    rough = fit_attenuation(
+        resonant.frequency.hz, insertion_loss_db(resonant, output=2, input_port=1)
+    )
+
+    assert rough.rms_db > 10 * clean.rms_db
+    assert "structure rather than attenuation" in finding_for(
+        describe_network(resonant), "Loss deviation"
+    )
+
+
+def test_the_fitted_trend_is_reported_as_a_formula() -> None:
+    """The reader must be able to check the fit, not just trust it."""
+    network = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+    observations = describe_network(network)
+    evidence = next(item for item in observations if item.topic == "Loss deviation").evidence
+
+    assert "sqrt(f)" in evidence
+    assert "f^2" in evidence
+    assert "GHz" in evidence
+
+
+def test_the_attenuation_fit_needs_enough_points() -> None:
+    with pytest.raises(AnalysisError, match="at least 5 points"):
+        fit_attenuation(np.array([1e9, 2e9, 3e9]), np.array([0.1, 0.2, 0.3]))

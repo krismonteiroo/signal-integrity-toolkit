@@ -28,12 +28,12 @@ from typing import TYPE_CHECKING
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from si_toolkit.core.compare import Comparison
 from si_toolkit.errors import AnalysisError
 
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
     from collections.abc import Sequence
 
-    from si_toolkit.core.compare import Comparison
     from si_toolkit.core.groupdelay import GroupDelayResult
     from si_toolkit.core.sparam import ParameterTrace
 
@@ -68,12 +68,15 @@ def _layout(figure: go.Figure, *, title: str, xaxis: str, yaxis: str, height: in
     figure.update_layout(
         title=title or None,
         height=height,
-        margin={"l": 70, "r": 25, "t": 50 if title else 20, "b": 55},
+        margin={"l": 70, "r": 25, "t": 50 if title else 20, "b": 80},
         hovermode="x unified",
+        # Below the plot, not above it: a horizontal legend at y=1.02 sits in
+        # the same strip as the title and the two overlap as soon as there is
+        # more than one trace.
         legend={
             "orientation": "h",
-            "yanchor": "bottom",
-            "y": 1.02,
+            "yanchor": "top",
+            "y": -0.18,
             "xanchor": "left",
             "x": 0,
         },
@@ -274,105 +277,100 @@ def group_delay_figure(
 
 
 def comparison_figure(
-    comparison: Comparison,
+    comparisons: Comparison | Sequence[Comparison],
     *,
     title: str = "",
     height: int = DEFAULT_HEIGHT,
 ) -> go.Figure:
-    """Overlay several networks with their difference underneath.
+    """Overlay one or more comparisons, with their differences underneath.
 
     The upper panel draws every trace on the axis it was measured on, so files
-    swept over different ranges sit side by side with nothing resampled. The
-    lower panel holds the difference against the reference, which exists only
-    where both files sampled the same frequency and is blank everywhere else.
+    swept over different ranges sit side by side with nothing resampled.
 
-    When no difference is defined anywhere, the lower panel says so rather
-    than showing an empty box.
+    The lower panel appears **only when a difference actually exists**. Two
+    files that share no sampled frequency have no difference to draw, and an
+    empty panel with a caption explaining why is worse than no panel: it
+    occupies the space a reader is looking at and says nothing. In that case
+    the chart is a single panel and the page says why beside it.
 
     Parameters
     ----------
-    comparison
-        The result of :func:`si_toolkit.core.compare.compare`.
+    comparisons
+        One comparison, or several - one per parameter being compared.
     title
-        Chart title. Defaults to naming the parameter and whether interpolation
-        was involved, which belongs on any chart whose points were partly
-        computed rather than measured.
+        Chart title. Defaults to naming the parameters and whether
+        interpolation was involved.
     height
-        Total height in pixels, split between the two panels.
+        Total height in pixels.
 
     Returns
     -------
     plotly.graph_objects.Figure
-        A two-panel figure sharing one frequency axis.
+        One panel, or two when there is a difference to show.
     """
-    figure = make_subplots(
-        rows=2,
-        cols=1,
-        shared_xaxes=True,
-        vertical_spacing=0.08,
-        row_heights=[0.65, 0.35],
-    )
+    items = [comparisons] if isinstance(comparisons, Comparison) else list(comparisons)
+    if not items:
+        msg = "nothing to plot: no comparisons were given"
+        raise AnalysisError(msg)
 
-    for item in comparison.traces:
-        figure.add_trace(
-            go.Scatter(
-                x=item.frequency.ghz,
-                y=item.magnitude_db,
-                name=_trace_name(item),
+    show_difference = any(item.has_numeric_difference for item in items)
+
+    if show_difference:
+        figure = make_subplots(
+            rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.09, row_heights=[0.65, 0.35]
+        )
+    else:
+        figure = go.Figure()
+
+    for item in items:
+        for trace in item.traces:
+            scatter = go.Scatter(
+                x=trace.frequency.ghz,
+                y=trace.magnitude_db,
+                name=_trace_name(trace),
                 mode="lines",
                 line={"width": _LINE_WIDTH},
                 connectgaps=False,
-                hovertemplate="%{y:.3f} dB<extra>" + _trace_name(item) + "</extra>",
-            ),
-            row=1,
-            col=1,
-        )
+                hovertemplate="%{y:.3f} dB<extra>" + _trace_name(trace) + "</extra>",
+            )
+            if show_difference:
+                figure.add_trace(scatter, row=1, col=1)
+            else:
+                figure.add_trace(scatter)
 
-    reference = comparison.reference.network_label
-    union_ghz = comparison.frequency.ghz
-    for label, difference in comparison.difference_db().items():
-        figure.add_trace(
-            go.Scatter(
-                x=union_ghz,
-                y=difference,
-                name=f"{label} - {reference}",
-                mode="lines",
-                line={"width": _LINE_WIDTH},
-                # The gaps are the message: no line means no comparison exists.
-                connectgaps=False,
-                hovertemplate="%{y:+.3f} dB<extra>" + f"{label} - {reference}" + "</extra>",
-            ),
-            row=2,
-            col=1,
-        )
-
-    if not comparison.has_numeric_difference:
-        figure.add_annotation(
-            text=(
-                "No frequency is sampled by both files, so no difference is defined.<br>"
-                "The overlay above is unaffected; enable interpolation to obtain one."
-            ),
-            xref="x domain",
-            yref="y2 domain",
-            x=0.5,
-            y=0.5,
-            showarrow=False,
-            font={"size": 12, "color": "#666"},
-            row=2,
-            col=1,
-        )
+    if show_difference:
+        for item in items:
+            reference = item.reference.network_label
+            union_ghz = item.frequency.ghz
+            for label, difference in item.difference_db().items():
+                name = f"{item.reference.name}: {label} - {reference}"
+                figure.add_trace(
+                    go.Scatter(
+                        x=union_ghz,
+                        y=difference,
+                        name=name,
+                        mode="lines",
+                        line={"width": _LINE_WIDTH},
+                        # The gaps are the message: no line, no comparison.
+                        connectgaps=False,
+                        hovertemplate="%{y:+.3f} dB<extra>" + name + "</extra>",
+                    ),
+                    row=2,
+                    col=1,
+                )
 
     heading = title
     if not heading:
-        how = " (interpolated)" if comparison.aligned else ""
-        heading = f"{comparison.reference.name} comparison{how}"
+        names = ", ".join(sorted({item.reference.name for item in items}))
+        how = " (interpolated)" if any(item.aligned for item in items) else ""
+        heading = f"{names} comparison{how}"
 
-    _layout(figure, title=heading, xaxis="", yaxis="Magnitude (dB)", height=height)
-    figure.update_yaxes(title_text="Magnitude (dB)", row=1, col=1)
-    figure.update_yaxes(title_text="Difference (dB)", row=2, col=1)
-    figure.update_xaxes(title_text="Frequency (GHz)", row=2, col=1)
+    _layout(figure, title=heading, xaxis="Frequency (GHz)", yaxis="Magnitude (dB)", height=height)
 
-    if comparison.has_numeric_difference:
+    if show_difference:
+        figure.update_yaxes(title_text="Magnitude (dB)", row=1, col=1)
+        figure.update_yaxes(title_text="Difference (dB)", row=2, col=1)
+        figure.update_xaxes(title_text="Frequency (GHz)", row=2, col=1)
         figure.add_hline(y=0.0, line_width=1, line_color="rgba(0,0,0,0.35)", row=2, col=1)
     return figure
 

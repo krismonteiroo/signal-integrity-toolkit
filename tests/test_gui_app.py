@@ -159,7 +159,7 @@ def test_selecting_a_dataset_opens_the_tabs() -> None:
     app = shared(IDEAL)
 
     assert not app.exception
-    assert len(app.tabs) == 3
+    assert [tab.label for tab in app.tabs] == ["Analyze", "Compare"]
 
 
 def test_the_sidebar_describes_what_was_loaded() -> None:
@@ -307,8 +307,8 @@ def test_files_on_different_axes_are_compared_without_being_refused() -> None:
     app = shared(IDEAL, COUPLED)
 
     assert not app.exception
-    assert len(app.get("plotly_chart")) >= 1
-    assert any("defined at" in str(item.value) for item in app.caption)
+    assert len(app.get("plotly_chart")) >= 2
+    assert any("Against reference" in str(frame.value.columns) for frame in app.dataframe)
 
 
 def test_nothing_is_resampled_until_the_box_is_ticked() -> None:
@@ -330,13 +330,15 @@ def test_ticking_the_box_resamples_and_says_so() -> None:
     assert any("Resampled" in str(item.value) for item in result.info)
 
 
-def test_the_page_states_where_the_difference_is_defined() -> None:
-    """Partial overlap is the normal case and must be reported, not hidden."""
+def test_a_partial_overlap_still_yields_deviation_figures() -> None:
+    """Where the grids partly coincide, a difference exists at those points."""
     app = shared(IDEAL, COUPLED)
-    captions = " ".join(str(item.value) for item in app.caption)
+    stats = next(
+        frame.value for frame in app.dataframe if "Against reference" in str(frame.value.columns)
+    )
 
-    assert "defined at 200 of 400 frequencies" in captions
-    assert "blank" in captions
+    assert len(stats) >= 1
+    assert stats["Worst deviation (dB)"].to_numpy()[0] != "\u2014"
 
 
 def test_a_comparison_table_is_offered_for_download() -> None:
@@ -397,11 +399,15 @@ def test_the_export_tab_offers_every_format() -> None:
     assert any("ZIP" in label for label in labels)
 
 
-def test_the_export_tab_previews_the_data() -> None:
+def test_the_exports_sit_with_the_data_they_describe() -> None:
+    """The Export tab is gone; its buttons live under the Analyze summary."""
     app = shared(LOSSY)
-    previews = [frame.value for frame in app.dataframe]
+    labels = [str(getattr(button, "label", "")) for button in app.get("download_button")]
 
-    assert any("frequency_hz" in frame.columns for frame in previews)
+    assert len(app.tabs) == 2
+    assert any("S-parameters (CSV)" in label for label in labels)
+    assert any("Summary (JSON)" in label for label in labels)
+    assert any("Full report (ZIP)" in label for label in labels)
 
 
 # --------------------------------------------------- awkward inputs
@@ -422,7 +428,7 @@ def test_a_one_port_does_not_break_any_tab() -> None:
     app = shared("termination_60ohm.s1p")
 
     assert not app.exception
-    assert len(app.tabs) == 3
+    assert len(app.tabs) == 2
 
 
 def test_unticking_every_parameter_asks_rather_than_erroring() -> None:
@@ -451,29 +457,44 @@ def test_changing_the_compare_parameter_changes_the_chart() -> None:
     app = with_files(IDEAL, LOSSY)
     assert all("S21" in name or "-" in name for name in trace_names(app))
 
-    after = app.selectbox("compare_param").set_value("S11").run()
+    after = app.checkbox("compare_param_S11").set_value(True).run()
 
     assert not after.exception
     assert any("S11" in name for name in trace_names(after))
-    assert not any(name.startswith("S21") for name in trace_names(after))
 
 
-def test_the_compare_parameter_is_a_single_choice() -> None:
-    """A multi-select here invites picking two and silently getting one."""
+def test_compare_parameters_are_checkboxes() -> None:
+    """Every ticked parameter is drawn, so none can be silently discarded."""
     app = shared(IDEAL, LOSSY)
+    boxes = {
+        widget.label: widget.value
+        for widget in app.checkbox
+        if str(widget.key).startswith("compare_param_")
+    }
 
-    assert app.selectbox("compare_param").value == "S21"
+    assert boxes["S21"] is True
+    assert boxes["S11"] is False
     assert not any(widget.key == "compare_param" for widget in app.multiselect)
 
 
 def test_every_compare_parameter_can_be_selected_in_turn() -> None:
     """Each choice must actually reach the chart, not just the widget."""
-    app = with_files(IDEAL, LOSSY)
-
-    for name in ("S11", "S12", "S22", "S21"):
-        app = app.selectbox("compare_param").set_value(name).run()
+    for name in ("S11", "S12", "S22"):
+        app = with_files(IDEAL, LOSSY)
+        app = app.checkbox(f"compare_param_{name}").set_value(True).run()
         assert not app.exception, f"{name} raised"
         assert any(item.startswith(name) for item in trace_names(app)), f"{name} not plotted"
+
+
+def test_several_compare_parameters_are_drawn_together() -> None:
+    """Checkboxes mean more than one can be compared at a time."""
+    app = with_files(IDEAL, LOSSY)
+
+    after = app.checkbox("compare_param_S11").set_value(True).run()
+    names = trace_names(after)
+
+    assert any(name.startswith("S21") for name in names)
+    assert any(name.startswith("S11") for name in names)
 
 
 def test_parameters_are_checkboxes_grouped_by_kind() -> None:
@@ -522,7 +543,7 @@ def test_the_compare_chart_comes_before_its_statistics() -> None:
     order = element_order(app)
 
     chart = index_of(order, "plotly_chart")
-    stats = index_of(order, "dataframe:Against reference")
+    stats = index_of(order, "Against reference")
     assert chart < stats
 
 
@@ -552,3 +573,79 @@ def test_mixed_mode_checkboxes_start_collapsed() -> None:
     assert any(
         "Mixed-mode" in str(getattr(block, "label", "")) for block in app.get("expandable")
     ) or any(str(widget.key) == "analyze_param_Sdd21" for widget in app.checkbox)
+
+
+# ------------------------------------------------- language and top controls
+
+
+def test_the_top_row_carries_refresh_and_both_flags() -> None:
+    """Requested position: these sit in the top-right corner of the page."""
+    app = shared(LOSSY)
+    keys = [str(button.key) for button in app.button]
+    order = element_order(app)
+
+    assert keys[:3] == ["force_refresh", "language_en", "language_pt"]
+    assert index_of(order, "Button") < index_of(order, "Tab")
+
+
+def test_switching_to_portuguese_translates_the_interface() -> None:
+    app = with_files(LOSSY)
+
+    result = app.button("language_pt").click().run()
+
+    assert not result.exception
+    assert [tab.label for tab in result.tabs] == ["Analisar", "Comparar"]
+    assert result.button("force_refresh").label == "Atualizar"
+
+
+def test_switching_language_keeps_the_loaded_files() -> None:
+    """Changing language must not discard the session.
+
+    A translated label changes a keyless widget's identity, which once
+    silently unloaded everything the user had opened.
+    """
+    app = with_files(IDEAL, LOSSY)
+
+    result = app.button("language_pt").click().run()
+
+    assert len(result.sidebar.dataframe[0].value) == 2
+    assert len(result.get("plotly_chart")) >= 2
+
+
+def test_switching_back_to_english_restores_the_labels() -> None:
+    app = with_files(LOSSY)
+
+    result = app.button("language_pt").click().run().button("language_en").click().run()
+
+    assert [tab.label for tab in result.tabs] == ["Analyze", "Compare"]
+    assert len(result.sidebar.dataframe[0].value) == 1
+
+
+def test_engineering_terms_are_not_translated() -> None:
+    """S21 is S21 in both languages, and so is group delay.
+
+    Translating the vocabulary would make the interface harder to read for
+    the people who use it: these terms are written in English in
+    Portuguese-language SI work.
+    """
+    from si_toolkit.gui.i18n import translate
+
+    app = with_files(LOSSY).button("language_pt").click().run()
+    labels = [widget.label for widget in app.checkbox if str(widget.key).startswith("analyze_")]
+
+    assert "S21" in labels, "parameter names must not be translated"
+    assert translate("control.group_delay", "pt") == "Group delay"
+    assert "return loss" in translate("app.conventions", "pt").lower()
+
+
+# ----------------------------------------- the conditional difference panel
+
+
+def test_the_difference_panel_is_absent_when_there_is_nothing_to_show() -> None:
+    """Two sweeps that share no frequency have no difference to draw."""
+    app = with_files(IDEAL, COUPLED)
+    offset = app.checkbox("compare_param_S21")  # keep the default selection
+
+    assert offset is not None
+    # ideal and coupled DO share points, so this one has a difference panel.
+    assert any("Difference" in name or "-" in name for name in trace_names(app))

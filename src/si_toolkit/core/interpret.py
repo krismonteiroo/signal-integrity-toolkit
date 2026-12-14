@@ -47,6 +47,12 @@ import numpy as np
 from scipy.optimize import nnls
 
 from si_toolkit.core.groupdelay import group_delay
+from si_toolkit.core.metrics import (
+    check_passivity,
+    check_reciprocity,
+    fit_attenuation,
+    loss_at_nyquist,
+)
 from si_toolkit.core.sparam import (
     DEFAULT_DB_FLOOR,
     insertion_loss_db,
@@ -65,7 +71,12 @@ __all__ = [
     "Observation",
     "Verdict",
     "describe_comparison",
+    "describe_data_rates",
+    "describe_deviation",
+    "describe_loss_per_delay",
     "describe_network",
+    "describe_passivity",
+    "describe_reciprocity",
     "fit_loss_mechanisms",
     "ripple_period_hz",
 ]
@@ -99,6 +110,12 @@ _WEAK_SIGNAL_DB = -20.0
 #: Below this share of the total, a loss term cannot be told apart from the
 #: other one, because sqrt(f) and f are nearly collinear over a finite band.
 _SEPARABLE_SHARE = 0.05
+
+#: Below this delay the loss-per-nanosecond figure would divide by noise.
+_MIN_DELAY_NS = 1e-3
+
+#: Insertion loss deviation below this reads as a clean structure.
+_CLEAN_DEVIATION_DB = 0.2
 
 _MIN_PEAKS_FOR_PERIOD = 3
 _MAX_PERIOD_SCATTER = 0.25
@@ -286,10 +303,24 @@ def describe_network(
         structure and the delay. Empty topics are simply absent rather than
         reported as "none found".
     """
-    observations = [_describe_match(network)]
+    observations: list[Observation] = []
+
+    # Whether the file can be trusted comes before anything read from it.
+    for check in (describe_passivity(network), describe_reciprocity(network)):
+        if check is not None:
+            observations.append(check)
+
+    observations.append(_describe_match(network))
 
     if network.n_ports > 1:
         observations += _describe_transmission(network, output, input_port)
+        for extra in (
+            describe_loss_per_delay(network, output, input_port),
+            describe_data_rates(network, output, input_port),
+            describe_deviation(network, output, input_port),
+        ):
+            if extra is not None:
+                observations.append(extra)
 
     reflection_period = ripple_period_hz(network.frequency.hz, magnitude_db(network.s(1, 1)))
     if reflection_period is not None:
@@ -619,4 +650,143 @@ def _describe_one_difference(
         f"trend {slope:+.3f} dB/GHz.",
         basis="Difference of the two magnitudes in dB, at frequencies both files sampled.",
         verdict="info",
+    )
+
+
+# --------------------------------------------------- is the file trustworthy
+
+
+def describe_passivity(network: NetworkFile) -> Observation | None:
+    """Report whether the file ever delivers more power than it receives.
+
+    Returns ``None`` when the file is passive throughout: a clean result is
+    not worth a line, and a report that lists everything that is fine buries
+    the one thing that is not.
+    """
+    report = check_passivity(network.s_matrix, network.frequency.hz)
+    if report.is_passive:
+        return None
+
+    return Observation(
+        topic="File quality",
+        finding=f"The data is not passive at {report.offending_points} of "
+        f"{report.total_points} points: it delivers up to "
+        f"{report.excess_power_percent:.2f}% more power than it receives, worst "
+        f"at {report.worst_at_hz / 1e9:.3f} GHz.",
+        evidence=f"Largest singular value of S is {report.worst:.4f}, where a "
+        f"passive network cannot exceed 1.",
+        basis="Passivity as a quality check on measured or de-embedded data "
+        "(IEEE Std 370-2020). Reading the frequency domain is unaffected; a "
+        "time-domain simulation built on it can be unstable.",
+        verdict="watch",
+    )
+
+
+def describe_reciprocity(network: NetworkFile) -> Observation | None:
+    """Report whether the file transmits differently in each direction."""
+    if network.n_ports < 2:
+        return None
+
+    report = check_reciprocity(network.s_matrix, network.frequency.hz)
+    if report.is_reciprocal:
+        return None
+
+    return Observation(
+        topic="File quality",
+        finding=f"Transmission differs between the two directions by up to "
+        f"{report.worst:.4f} in linear magnitude, worst at "
+        f"{report.worst_at_hz / 1e9:.3f} GHz, which a passive structure cannot do.",
+        evidence=f"max|Smn - Snm| = {report.worst:.4f} ({report.worst_db:.1f} dB).",
+        basis="Reciprocity holds for any structure of ordinary passive materials, "
+        "so a gap is a property of the measurement: calibration, connector "
+        "repeatability, or drift between the two sweeps.",
+        verdict="watch",
+    )
+
+
+# ------------------------------------------- normalizing and framing the loss
+
+
+def describe_loss_per_delay(
+    network: NetworkFile, output: int = 2, input_port: int = 1
+) -> Observation | None:
+    """Express the loss per nanosecond of delay, which transfers between boards."""
+    try:
+        delay = group_delay(network, output, input_port, strict=False)
+        loss = insertion_loss_db(network, output=output, input_port=input_port)
+    except SIToolkitError:
+        return None
+
+    mean_delay_ns = delay.mean_s * 1e9
+    if mean_delay_ns <= _MIN_DELAY_NS:
+        return None
+
+    stop_ghz = network.frequency.stop_hz / 1e9
+    per_ns = float(loss[-1]) / mean_delay_ns
+
+    return Observation(
+        topic="Loss, normalized",
+        finding=f"That is {per_ns:.2f} dB per nanosecond of delay at "
+        f"{stop_ghz:g} GHz, which can be held against any other interconnect "
+        f"regardless of how long it is.",
+        evidence=f"{loss[-1]:.2f} dB over {mean_delay_ns:.3f} ns of propagation delay.",
+        basis="Normalizing by delay removes the length without requiring it to be known.",
+    )
+
+
+def describe_data_rates(
+    network: NetworkFile, output: int = 2, input_port: int = 1
+) -> Observation | None:
+    """State the loss at the Nyquist frequency of common NRZ rates."""
+    try:
+        loss = insertion_loss_db(network, output=output, input_port=input_port)
+    except SIToolkitError:
+        return None
+
+    quoted = loss_at_nyquist(network.frequency.hz, loss)
+    if not quoted:
+        return None
+
+    parts = ", ".join(f"{rate} Gbps {value:.1f} dB" for rate, value in quoted)
+    return Observation(
+        topic="Usable rate",
+        finding=f"At the Nyquist frequency of common NRZ rates the channel costs {parts}.",
+        evidence=f"Insertion loss read at half each bit rate, within the "
+        f"{network.frequency.stop_hz / 1e9:g} GHz the file covers.",
+        basis="NRZ signalling puts its fundamental at half the bit rate, so that "
+        "is where a link budget is spent. Raw channel figures, with no "
+        "equalization assumed.",
+    )
+
+
+def describe_deviation(
+    network: NetworkFile, output: int = 2, input_port: int = 1
+) -> Observation | None:
+    """Report how much of the loss is structure rather than smooth attenuation."""
+    try:
+        loss = insertion_loss_db(network, output=output, input_port=input_port)
+        fit = fit_attenuation(network.frequency.hz, loss)
+    except SIToolkitError:
+        return None
+
+    ghz = network.frequency.ghz
+    at_ghz = float(ghz[int(np.argmax(np.abs(fit.deviation_db)))])
+    clean = fit.rms_db < _CLEAN_DEVIATION_DB
+    judgement = (
+        "so the loss is almost entirely smooth attenuation and the structure is clean"
+        if clean
+        else "so a noticeable part of the loss is structure rather than attenuation"
+    )
+
+    return Observation(
+        topic="Loss deviation",
+        finding=f"Insertion loss departs from its fitted trend by "
+        f"{fit.rms_db:.3f} dB rms, peaking at {fit.peak_db:.2f} dB near "
+        f"{at_ghz:.2f} GHz, {judgement}.",
+        evidence=f"Fitted attenuation {fit.formula()} with f in GHz, explaining "
+        f"{100 * fit.quality:.1f}% of the variation.",
+        basis="Insertion loss deviation against the four-term fitted attenuation "
+        "of IEEE Std 802.3, which separates resonances and reflections from the "
+        "smooth loss trend.",
+        verdict="info" if clean else "watch",
     )
