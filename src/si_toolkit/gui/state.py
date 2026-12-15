@@ -28,12 +28,8 @@ import skrf
 
 from si_toolkit.core.compare import Comparison, compare
 from si_toolkit.core.groupdelay import GroupDelayResult, group_delay
-from si_toolkit.core.interpret import (
-    Observation,
-    describe_comparison,
-    describe_length,
-    describe_network,
-)
+from si_toolkit.core.interpret import Observation, describe_comparison, describe_network
+from si_toolkit.core.length import effective_permittivity, physical_length_m
 from si_toolkit.core.mixedmode import to_mixed_mode
 from si_toolkit.core.models import NetworkFile
 from si_toolkit.core.sparam import ParameterTrace, trace
@@ -389,27 +385,71 @@ def interpret_network(
         return []
 
 
-def interpret_length(
+@dataclass(frozen=True)
+class GeometrySync:
+    """One settled state of the delay-length-permittivity triangle.
+
+    Parameters
+    ----------
+    delay_s
+        The mean group delay the whole thing rests on, or ``None`` when the
+        path has no usable delay - a one-port, or a resonant structure whose
+        "delay" is an artefact of its nulls.
+    eps_eff
+        The effective permittivity, after the edit was applied.
+    length_mm
+        The physical length, after the edit was applied.
+    """
+
+    delay_s: float | None
+    eps_eff: float
+    length_mm: float
+
+
+#: What the permittivity field shows before anybody has typed in it: FR-4
+#: territory, and visibly a guess rather than a measurement.
+DEFAULT_EPS_EFF = 4.0
+
+
+def sync_geometry(
     network: NetworkFile,
-    eps_eff: float,
-    known_length_m: float | None = None,
     *,
+    edited: str,
+    eps_eff: float | None,
+    length_mm: float | None,
     output: int = 2,
     input_port: int = 1,
-    language: Language = DEFAULT_LANGUAGE,
-) -> Observation | None:
-    """Return what the delay implies about the geometry, or nothing."""
+) -> GeometrySync:
+    """Settle the delay-length-permittivity triangle after one edit.
+
+    The delay is measured from the file and is not editable; the other two
+    are the same number seen from two sides, so editing either recomputes the
+    other. ``edited`` names the side the user touched: ``"length"`` makes the
+    permittivity the result, anything else makes the length the result.
+
+    Nonsense input falls back rather than raising: this runs on every
+    keystroke of a number field, and half-typed values are the normal case,
+    not the error case.
+    """
+    delay: float | None
     try:
-        return describe_length(
-            network,
-            eps_eff,
-            known_length_m,
-            output,
-            input_port,
-            language=language,
-        )
+        delay = group_delay(network, output, input_port, strict=False).mean_s
     except SIToolkitError:
-        return None
+        delay = None
+    if delay is not None and delay <= 0:
+        delay = None
+
+    eps = float(eps_eff) if eps_eff is not None and eps_eff >= 1.0 else DEFAULT_EPS_EFF
+
+    if delay is None:
+        return GeometrySync(delay_s=None, eps_eff=eps, length_mm=0.0)
+
+    if edited == "length" and length_mm is not None and length_mm > 0:
+        found = effective_permittivity(delay, float(length_mm) / 1e3)
+        return GeometrySync(delay_s=delay, eps_eff=round(found, 3), length_mm=float(length_mm))
+
+    implied = physical_length_m(delay, eps) * 1e3
+    return GeometrySync(delay_s=delay, eps_eff=eps, length_mm=round(implied, 3))
 
 
 def interpret_comparison(

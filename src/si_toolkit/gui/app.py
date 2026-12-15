@@ -591,6 +591,47 @@ def register(app: dash.Dash) -> None:
         except SIToolkitError:
             raise dash.exceptions.PreventUpdate from None
 
+    @app.callback(
+        Output("geo-eps", "value"),
+        Output("geo-length", "value"),
+        Output("geo-delay", "children"),
+        Input("geo-eps", "value"),
+        Input("geo-length", "value"),
+        Input("analyze-file", "value"),
+        State("language", "data"),
+        State("open-files", "data"),
+        prevent_initial_call=True,
+    )
+    def _sync_geometry(eps: Any, length_mm: Any, label: Any, language: Any, keys: Any) -> Any:
+        """Keep the two sides of the calculator agreeing.
+
+        A circular callback on purpose, in the documented synchronized-
+        components shape: both fields are inputs and outputs of this one
+        callback, and the side the user edited gets ``no_update`` back so the
+        loop cannot chase its own tail.
+        """
+        code = _language(language)
+        networks = registry.networks(list(keys or []))
+        chosen = next((item for item in networks if item.label == label), None)
+        if chosen is None:
+            raise dash.exceptions.PreventUpdate
+
+        trigger = callback_context.triggered_id
+        edited = "length" if trigger == "geo-length" else "eps"
+        settled = state.sync_geometry(
+            chosen,
+            edited=edited,
+            eps_eff=float(eps) if eps else None,
+            length_mm=float(length_mm) if length_mm else None,
+        )
+        if settled.delay_s is None:
+            raise dash.exceptions.PreventUpdate
+
+        shown = translate("geometry.delay", code, path="S21", delay=f"{settled.delay_s * 1e12:.1f}")
+        if edited == "length":
+            return settled.eps_eff, dash.no_update, shown
+        return dash.no_update, settled.length_mm, shown
+
     _register_analysis(app)
     _register_comparison(app)
 
@@ -658,7 +699,10 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                     ),
                     html.Div(
                         className="field",
-                        style={"flex": "1", "minWidth": "260px"},
+                        # Half the width it used to claim: it stretched to
+                        # fill the whole remaining row, which let one small
+                        # control dominate the toolbar.
+                        style={"flex": "0 1 340px", "minWidth": "240px"},
                         children=[
                             html.Label(translate("control.band", language)),
                             dcc.RangeSlider(
@@ -680,46 +724,7 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                 id="analyze-params",
                 className="field",
             ),
-            html.Div(
-                className="toolrow",
-                children=[
-                    html.Div(
-                        className="field",
-                        children=[
-                            html.Label(translate("control.eps_eff", language)),
-                            dcc.Input(
-                                id="eps-eff",
-                                type="number",
-                                value=4.0,
-                                min=1.0,
-                                step=0.1,
-                                debounce=True,
-                                style={"width": "90px"},
-                            ),
-                        ],
-                    ),
-                    html.Div(
-                        className="field",
-                        children=[
-                            html.Label(translate("control.known_length", language)),
-                            dcc.Input(
-                                id="known-length",
-                                type="number",
-                                placeholder="-",
-                                min=0,
-                                step=0.1,
-                                debounce=True,
-                                style={"width": "110px"},
-                            ),
-                        ],
-                    ),
-                    html.Div(
-                        translate("control.eps_eff_help", language),
-                        className="hint",
-                        style={"flex": "1", "minWidth": "220px"},
-                    ),
-                ],
-            ),
+            _geometry_card(first, language),
             html.Div(id="analyze-body"),
         ]
     )
@@ -763,20 +768,10 @@ def _register_analysis(app: dash.Dash) -> None:
         Input({"kind": "analyze-param", "name": ALL}, "value"),
         Input("language", "data"),
         Input("height", "value"),
-        Input("eps-eff", "value"),
-        Input("known-length", "value"),
         State("open-files", "data"),
     )
     def _draw(
-        label: Any,
-        kind: Any,
-        band: Any,
-        ticked: Any,
-        language: Any,
-        height: Any,
-        eps_eff: Any,
-        known_mm: Any,
-        keys: Any,
+        label: Any, kind: Any, band: Any, ticked: Any, language: Any, height: Any, keys: Any
     ) -> Any:
         code = _language(language)
         networks = registry.networks(list(keys or []))
@@ -817,18 +812,6 @@ def _register_analysis(app: dash.Dash) -> None:
         blocks.append(views.download_row("dl", code, chosen.n_ports > 1))
 
         reading = state.interpret_network(chosen, language=code)
-
-        # The geometry reading needs a permittivity, which the file does not
-        # carry, so it is appended only once the page has been given one.
-        geometry = state.interpret_length(
-            chosen,
-            float(eps_eff) if eps_eff else 0.0,
-            (float(known_mm) / 1e3) if known_mm else None,
-            language=code,
-        )
-        if geometry is not None:
-            reading = [*reading, geometry]
-
         if reading:
             blocks.append(
                 html.Div(
@@ -840,6 +823,90 @@ def _register_analysis(app: dash.Dash) -> None:
                 )
             )
         return blocks, {"label": chosen.label, "kind": str(kind or "magnitude"), "params": names}
+
+
+def _geometry_card(network: NetworkFile, language: Language) -> html.Div:
+    """Return the delay-length-permittivity calculator, seeded from the file.
+
+    The mean group delay is measured and shown; the permittivity and the
+    length are the same number seen from two sides, so the card holds one
+    field for each and editing either recomputes the other. Built already
+    settled - delay read, default permittivity applied, length computed - so
+    it is functional before anything has been typed.
+    """
+    if network.n_ports < 2:
+        return html.Div()
+
+    settled = state.sync_geometry(
+        network, edited="eps", eps_eff=state.DEFAULT_EPS_EFF, length_mm=None
+    )
+    if settled.delay_s is None:
+        return html.Div(
+            className="card",
+            children=[
+                html.H3(translate("geometry.heading", language)),
+                html.Div(translate("geometry.unavailable", language), className="hint"),
+            ],
+        )
+
+    return html.Div(
+        className="card",
+        children=[
+            html.H3(translate("geometry.heading", language)),
+            html.Div(
+                translate(
+                    "geometry.delay",
+                    language,
+                    path="S21",
+                    delay=f"{settled.delay_s * 1e12:.1f}",
+                ),
+                id="geo-delay",
+                style={"marginBottom": "8px"},
+            ),
+            html.Div(
+                className="toolrow",
+                children=[
+                    html.Div(
+                        className="field",
+                        children=[
+                            html.Label(translate("geometry.eps", language)),
+                            dcc.Input(
+                                id="geo-eps",
+                                type="number",
+                                value=settled.eps_eff,
+                                min=1.0,
+                                step=0.05,
+                                debounce=True,
+                                style={"width": "110px"},
+                            ),
+                        ],
+                    ),
+                    html.Div("\u21c4", style={"alignSelf": "flex-end", "padding": "6px 2px"}),
+                    html.Div(
+                        className="field",
+                        children=[
+                            html.Label(translate("geometry.length", language)),
+                            dcc.Input(
+                                id="geo-length",
+                                type="number",
+                                value=settled.length_mm,
+                                min=0,
+                                step=0.01,
+                                debounce=True,
+                                style={"width": "130px"},
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        translate("geometry.relation", language),
+                        className="hint",
+                        style={"flex": "1", "minWidth": "240px"},
+                    ),
+                ],
+            ),
+            html.Div(translate("geometry.assumption", language), className="hint"),
+        ],
+    )
 
 
 def _chart(

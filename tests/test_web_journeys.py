@@ -554,33 +554,45 @@ def test_interpolating_files_on_different_axes_resamples_them(page: Page) -> Non
     assert "computed, not measured" in said
 
 
-# ------------------------------------------------- the geometry from the delay
+# ------------------------------------------------- the geometry calculator
 
 
-def test_the_delay_gives_the_length_of_a_known_line(page: Page) -> None:
-    """The shipped 10 mm line, read back from its own group delay."""
+def test_the_calculator_arrives_already_showing_a_length(page: Page) -> None:
+    """Reported as not functional: it waited for input instead of leading.
+
+    The card now opens settled - the file's mean delay on display, the
+    default permittivity applied, the implied length already in its field.
+    """
     open_sample(page, "line_lossy_10mm")
-    page.wait_for_selector("#eps-eff", timeout=30_000)
+    page.wait_for_selector("#geo-length", timeout=30_000)
 
-    page.fill("#eps-eff", "3.6")
-    page.keyboard.press("Tab")
-    page.wait_for_timeout(3000)
-
-    said = page.locator(".main").inner_text()
-    assert "Length" in said
-    assert "10.0" in said or "9.9" in said, f"no 10 mm in: {said[-400:]}"
+    assert "63.3 ps" in page.locator("#geo-delay").inner_text()
+    assert float(page.locator("#geo-eps").input_value()) == 4.0
+    length = float(page.locator("#geo-length").input_value())
+    assert 9.3 < length < 9.7, f"c*63.3ps/sqrt(4) is ~9.49 mm, got {length}"
 
 
-def test_giving_the_length_turns_the_answer_into_a_permittivity(page: Page) -> None:
-    """The direction worth more: what the board achieved, not what it promised."""
+def test_editing_the_permittivity_updates_the_length(page: Page) -> None:
     open_sample(page, "line_lossy_10mm")
-    page.wait_for_selector("#known-length", timeout=30_000)
+    page.wait_for_selector("#geo-eps", timeout=30_000)
 
-    page.fill("#eps-eff", "3.6")
-    page.fill("#known-length", "10")
+    page.fill("#geo-eps", "3.6")
     page.keyboard.press("Tab")
-    page.wait_for_timeout(3000)
+    page.wait_for_timeout(2500)
 
-    said = page.locator(".main").inner_text()
-    assert "effective permittivity at 3.6" in said or "permissividade" in said
+    length = float(page.locator("#geo-length").input_value())
+    assert 9.9 < length < 10.1, f"the true eps must give the true 10 mm, got {length}"
+
+
+def test_editing_the_length_updates_the_permittivity(page: Page) -> None:
+    """The other direction of the two-way street."""
+    open_sample(page, "line_lossy_10mm")
+    page.wait_for_selector("#geo-length", timeout=30_000)
+
+    page.fill("#geo-length", "10")
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(2500)
+
+    eps = float(page.locator("#geo-eps").input_value())
+    assert 3.5 < eps < 3.7, f"10 mm of 63.3 ps is eps 3.6, got {eps}"
     assert errors_on(page) == []

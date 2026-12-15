@@ -668,3 +668,55 @@ behaviour were replaced by three encoding the new contract. `test_length.py`
 is new (14 tests). Seven new browser journeys cover the four faults end to
 end plus both directions of the geometry estimate. 29 journeys total, all
 driving the real page through Chrome.
+
+---
+
+## 2026-12-15 (later still) — the geometry became a two-way calculator; TDR planned
+
+**Status.** 1326 tests pass, ruff and `mypy --strict` clean. Nothing pushed.
+
+### The geometry card
+
+Kris's reading of the previous version was right: fields that fed a sentence
+buried at the bottom of the reading were not a feature, they were homework.
+What he described - and what shipped - is a calculator anchored on the
+measured mean delay:
+
+- The card opens **already settled**: mean group delay on display
+  ("Group delay on S21: 63.3 ps"), default εeff 4.0 applied, the implied
+  length already in its field.
+- **Edit εeff → the length follows. Edit the length → εeff follows.** One
+  relation, two handles. Implemented as a circular Dash callback in the
+  documented synchronized-components shape, with `no_update` returned to the
+  side the user edited so the loop cannot chase its own tail.
+- The arithmetic lives in `state.sync_geometry()`, pure and tested in both
+  directions plus the round trip (edit one side, then the other, must come
+  back). Half-typed nonsense - cleared fields, εeff < 1, negative lengths -
+  falls back instead of raising, because the sync runs on keystrokes and a
+  half-typed value is the normal case.
+- Verified in the browser: typing 10 mm into the length of the 10 mm line
+  returns εeff 3.60.
+
+`describe_length` and its observation strings were removed - the card
+replaced them, and prose repeating what two live fields already show would be
+clutter. `core/length.py` and its 14 closed-form tests stay; the card is
+built on them.
+
+### Band slider
+
+Half the width: it stretched to fill the whole remaining toolbar row
+(`flex: 1`), which let one small control dominate; now `flex: 0 1 340px`.
+
+### TDR
+
+Planned, not started: `03_tdr_plan.md` (registered in INDEX, number 03).
+The short version: step-response TDR from S11 via window → IFFT → cumulative
+sum → Z(t), distance axis driven by the geometry card's εeff so the
+assumption is entered once; the three traps named with a plan each (DC
+extrapolation dominates the step level; resolution ≈ c/(2·BW·√εeff) ~3.7 mm
+at 20 GHz and must be printed on the chart; windowing trades ringing for
+blur, window named on the chart). Verification first, GUI last: a new
+synthetic 50→75→50 Ω staircase dataset with closed-form plateau checks, a
+scikit-rf cross-check, and a built-in consistency test - TDR must find the
+same round-trip time `ripple_period_hz` already infers from the frequency
+domain. Three open questions for Kris are at the end of the plan.

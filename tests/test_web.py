@@ -732,3 +732,68 @@ def test_the_browser_and_the_command_line_write_the_same_file(tmp_path: Path) ->
     assert json.loads(exports.summary_json(network)) == json.loads(
         written.read_text(encoding="utf-8")
     )
+
+
+# --------------------------------------------------- the geometry calculator
+
+
+def test_the_calculator_starts_settled_from_the_file() -> None:
+    """Functional before anything is typed: delay read, length computed."""
+    network = load_network(LOSSY)
+
+    settled = state.sync_geometry(
+        network, edited="eps", eps_eff=state.DEFAULT_EPS_EFF, length_mm=None
+    )
+
+    assert settled.delay_s == pytest.approx(63.3e-12, rel=0.01)
+    assert settled.eps_eff == state.DEFAULT_EPS_EFF
+    assert settled.length_mm == pytest.approx(9.49, rel=0.01), "c*63.3ps/sqrt(4)"
+
+
+def test_editing_the_permittivity_recomputes_the_length() -> None:
+    """One direction of the two-way street: the 10 mm line at its true eps."""
+    network = load_network(LOSSY)
+
+    settled = state.sync_geometry(network, edited="eps", eps_eff=3.6, length_mm=5.0)
+
+    assert settled.length_mm == pytest.approx(10.0, rel=0.01)
+    assert settled.eps_eff == 3.6
+
+
+def test_editing_the_length_recomputes_the_permittivity() -> None:
+    """The other direction: the known 10 mm gives the eps the board achieved."""
+    network = load_network(LOSSY)
+
+    settled = state.sync_geometry(network, edited="length", eps_eff=4.0, length_mm=10.0)
+
+    assert settled.eps_eff == pytest.approx(3.6, rel=0.02)
+    assert settled.length_mm == 10.0
+
+
+def test_the_two_directions_round_trip() -> None:
+    """Editing one side and then the other must come back to where it began."""
+    network = load_network(MISMATCHED)
+
+    one = state.sync_geometry(network, edited="eps", eps_eff=3.2, length_mm=None)
+    back = state.sync_geometry(network, edited="length", eps_eff=1.0, length_mm=one.length_mm)
+
+    assert back.eps_eff == pytest.approx(3.2, rel=0.01)
+
+
+def test_half_typed_nonsense_falls_back_rather_than_raising() -> None:
+    """The sync runs on every keystroke; a cleared field is normal, not an error."""
+    network = load_network(LOSSY)
+
+    for eps, length in ((None, None), (0.3, None), (None, 0.0), (4.0, -5.0)):
+        settled = state.sync_geometry(network, edited="length", eps_eff=eps, length_mm=length)
+        assert settled.eps_eff >= 1.0
+        assert settled.length_mm > 0
+
+
+def test_a_path_without_usable_delay_offers_no_geometry() -> None:
+    """A resonator's "delay" is an artefact of its nulls, not a propagation."""
+    network = load_network(DATA_DIR / "termination_60ohm.s1p")
+
+    settled = state.sync_geometry(network, edited="eps", eps_eff=4.0, length_mm=None)
+
+    assert settled.delay_s is None

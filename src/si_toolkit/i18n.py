@@ -163,31 +163,6 @@ _TEXT: dict[str, dict[Language, str]] = {
     "control.as_loss": {"en": "Plot as positive loss", "pt": "Plotar como perda positiva"},
     "control.unwrap": {"en": "Unwrap phase", "pt": "Desdobrar a fase"},
     "control.pairs": {"en": "Differential pairs", "pt": "Pares diferenciais"},
-    "control.eps_eff": {"en": "Effective permittivity", "pt": "Permissividade efetiva"},
-    "control.eps_eff_help": {
-        "en": "Used to turn the group delay into a length. The file does not carry "
-        "it, so it has to be assumed.",
-        "pt": "Usada para converter o group delay em comprimento. O arquivo não a "
-        "carrega, então precisa ser assumida.",
-    },
-    "control.known_length": {
-        "en": "Known length (mm, optional)",
-        "pt": "Comprimento conhecido (mm, opcional)",
-    },
-    "control.known_length_help": {
-        "en": "If you know how long it is, the permittivity becomes the figure that "
-        "falls out instead - which is usually the one worth having.",
-        "pt": "Se você sabe o comprimento, a permissividade passa a ser o valor que "
-        "resulta - normalmente o que mais interessa.",
-    },
-    "control.pairs_help": {
-        "en": "Which single-ended ports form each pair. This cannot be inferred from "
-        "the file: a wrong pairing does not raise, it returns a well-behaved and "
-        "incorrect answer.",
-        "pt": "Quais portas single-ended formam cada par. Isso não pode ser inferido "
-        "do arquivo: um pareamento errado não gera erro, devolve uma resposta bem "
-        "comportada e incorreta.",
-    },
     "control.reflection": {"en": "Reflection", "pt": "Reflexão"},
     "control.transmission": {"en": "Transmission", "pt": "Transmissão"},
     "control.mixed_mode": {"en": "Mixed-mode", "pt": "Mixed-mode"},
@@ -196,6 +171,34 @@ _TEXT: dict[str, dict[Language, str]] = {
         "pt": "Marque ao menos um parâmetro à esquerda para plotá-lo.",
     },
     "control.points": {"en": "{label} — {points} points", "pt": "{label} — {points} pontos"},
+    # ----------------------------------------------------------- geometry
+    "geometry.heading": {"en": "Geometry", "pt": "Geometria"},
+    "geometry.delay": {
+        "en": "Group delay on {path}: {delay} ps",
+        "pt": "Group delay em {path}: {delay} ps",
+    },
+    "geometry.eps": {"en": "Effective permittivity", "pt": "Permissividade efetiva"},
+    "geometry.length": {"en": "Length (mm)", "pt": "Comprimento (mm)"},
+    "geometry.relation": {
+        "en": "length = c · delay / √εeff. Edit either side and the other follows: "
+        "set the permittivity to read off the length, or set the length you know "
+        "to read off the permittivity the board actually achieved.",
+        "pt": "comprimento = c · atraso / √εeff. Edite qualquer um dos lados e o "
+        "outro acompanha: defina a permissividade para ler o comprimento, ou o "
+        "comprimento que você conhece para ler a permissividade que a placa "
+        "realmente alcançou.",
+    },
+    "geometry.assumption": {
+        "en": "Assumes a uniform line; any launch or connector delay is counted as "
+        "though it were line, which reads long.",
+        "pt": "Assume uma linha uniforme; qualquer atraso de lançamento ou de "
+        "conector é contado como se fosse linha, o que aumenta o valor.",
+    },
+    "geometry.unavailable": {
+        "en": "No usable propagation delay on this path, so there is no geometry to read from it.",
+        "pt": "Sem atraso de propagação utilizável neste caminho, então não há "
+        "geometria a ler dele.",
+    },
     # ---------------------------------------------------- comparison sets
     "sets.strip": {"en": "Comparison", "pt": "Comparação"},
     "sets.add": {"en": "+", "pt": "+"},
@@ -401,7 +404,6 @@ _TEXT: dict[str, dict[Language, str]] = {
         "pt": "Desvio do insertion loss",
     },
     "obs.topic.structure": {"en": "Structure", "pt": "Estrutura"},
-    "obs.topic.length": {"en": "Length", "pt": "Comprimento"},
     "obs.topic.comparability": {"en": "Comparability", "pt": "Comparabilidade"},
     "obs.topic.difference": {"en": "Difference", "pt": "Diferença"},
     "obs.topic.file_quality": {"en": "File quality", "pt": "Qualidade do arquivo"},
@@ -621,44 +623,6 @@ _TEXT: dict[str, dict[Language, str]] = {
         "without assuming a propagation velocity.",
         "pt": "Interferência periódica entre duas reflexões; o tempo decorre daí sem "
         "supor uma velocidade de propagação.",
-    },
-    "obs.length.finding": {
-        "en": "The delay implies a physical length of {length} mm, taking the "
-        "effective permittivity as {eps}.",
-        "pt": "O atraso implica um comprimento físico de {length} mm, tomando a "
-        "permissividade efetiva como {eps}.",
-    },
-    "obs.length.evidence": {
-        "en": "{delay} ps of propagation at {velocity}% of the speed of light.",
-        "pt": "{delay} ps de propagação a {velocity}% da velocidade da luz.",
-    },
-    "obs.length.basis": {
-        "en": "Length = c * delay / sqrt(eps_eff), for a uniform line. Any launch "
-        "or connector delay is counted here as though it were line, which makes "
-        "the figure read long.",
-        "pt": "Comprimento = c * atraso / sqrt(eps_eff), para uma linha uniforme. "
-        "Qualquer atraso de lançamento ou de conector é contado aqui como se fosse "
-        "linha, o que faz o valor sair maior.",
-    },
-    "obs.length.compared": {
-        "en": "The delay implies {length} mm against the {known} mm given, out by "
-        "{gap}%, which puts the effective permittivity at {eps}.",
-        "pt": "O atraso implica {length} mm contra os {known} mm informados, uma "
-        "diferença de {gap}%, o que coloca a permissividade efetiva em {eps}.",
-    },
-    "obs.length.compared_evidence": {
-        "en": "{delay} ps of propagation; the length above assumed eps_eff {assumed}.",
-        "pt": "{delay} ps de propagação; o comprimento acima assumiu eps_eff {assumed}.",
-    },
-    "obs.length.compared_basis": {
-        "en": "With the length known, the permittivity is the figure that falls "
-        "out - what the board achieved, against what the stack-up promised. "
-        "Agreement is judged to 5%, about what a laminate's permittivity is known "
-        "to in the first place.",
-        "pt": "Com o comprimento conhecido, a permissividade é o valor que resulta "
-        "- o que a placa alcançou, contra o que o empilhamento prometia. A "
-        "concordância é julgada a 5%, mais ou menos a precisão com que se conhece a "
-        "permissividade de um laminado.",
     },
     # --------------------------------------------------- the comparison
     "obs.incomparable.finding": {
