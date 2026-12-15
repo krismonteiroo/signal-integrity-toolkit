@@ -59,6 +59,7 @@ import numpy as np
 from scipy.optimize import nnls
 
 from si_toolkit.core.groupdelay import group_delay
+from si_toolkit.core.length import estimate_length
 from si_toolkit.core.metrics import (
     check_passivity,
     check_reciprocity,
@@ -86,6 +87,7 @@ __all__ = [
     "describe_comparison",
     "describe_data_rates",
     "describe_deviation",
+    "describe_length",
     "describe_loss_per_delay",
     "describe_network",
     "describe_passivity",
@@ -894,6 +896,69 @@ def describe_data_rates(
             stop_ghz=f"{network.frequency.stop_hz / 1e9:g}",
         ),
         basis=translate("obs.rates.basis", language),
+    )
+
+
+def describe_length(
+    network: NetworkFile,
+    eps_eff: float,
+    known_length_m: float | None = None,
+    output: int = 2,
+    input_port: int = 1,
+    *,
+    language: Language = DEFAULT_LANGUAGE,
+) -> Observation | None:
+    """Say what the group delay implies about the structure's geometry.
+
+    Not part of :func:`describe_network`, because it cannot be: a length
+    needs a permittivity to be assumed and the file does not carry one. The
+    page asks for it and calls this.
+    """
+    try:
+        delay = group_delay(network, output, input_port, strict=False)
+        estimate = estimate_length(delay.mean_s, eps_eff, known_length_m)
+    except SIToolkitError:
+        return None
+
+    implied_mm = estimate.implied_length_m * 1e3
+
+    if estimate.implied_eps_eff is None:
+        return Observation(
+            topic=translate("obs.topic.length", language),
+            finding=translate(
+                "obs.length.finding",
+                language,
+                length=f"{implied_mm:.2f}",
+                eps=f"{eps_eff:g}",
+            ),
+            evidence=translate(
+                "obs.length.evidence",
+                language,
+                delay=f"{delay.mean_s * 1e12:.1f}",
+                velocity=f"{100 / eps_eff**0.5:.1f}",
+            ),
+            basis=translate("obs.length.basis", language),
+        )
+
+    gap = estimate.discrepancy or 0.0
+    return Observation(
+        topic=translate("obs.topic.length", language),
+        finding=translate(
+            "obs.length.compared",
+            language,
+            length=f"{implied_mm:.2f}",
+            known=f"{(known_length_m or 0.0) * 1e3:.2f}",
+            gap=f"{100 * gap:+.1f}",
+            eps=f"{estimate.implied_eps_eff:.2f}",
+        ),
+        evidence=translate(
+            "obs.length.compared_evidence",
+            language,
+            delay=f"{delay.mean_s * 1e12:.1f}",
+            assumed=f"{eps_eff:g}",
+        ),
+        basis=translate("obs.length.compared_basis", language),
+        verdict="good" if estimate.agrees else "watch",
     )
 
 

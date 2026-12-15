@@ -28,7 +28,12 @@ import skrf
 
 from si_toolkit.core.compare import Comparison, compare
 from si_toolkit.core.groupdelay import GroupDelayResult, group_delay
-from si_toolkit.core.interpret import Observation, describe_comparison, describe_network
+from si_toolkit.core.interpret import (
+    Observation,
+    describe_comparison,
+    describe_length,
+    describe_network,
+)
 from si_toolkit.core.mixedmode import to_mixed_mode
 from si_toolkit.core.models import NetworkFile
 from si_toolkit.core.sparam import ParameterTrace, trace
@@ -382,6 +387,29 @@ def interpret_network(
         return describe_network(network, output=output, input_port=input_port, language=language)
     except SIToolkitError:
         return []
+
+
+def interpret_length(
+    network: NetworkFile,
+    eps_eff: float,
+    known_length_m: float | None = None,
+    *,
+    output: int = 2,
+    input_port: int = 1,
+    language: Language = DEFAULT_LANGUAGE,
+) -> Observation | None:
+    """Return what the delay implies about the geometry, or nothing."""
+    try:
+        return describe_length(
+            network,
+            eps_eff,
+            known_length_m,
+            output,
+            input_port,
+            language=language,
+        )
+    except SIToolkitError:
+        return None
 
 
 def interpret_comparison(

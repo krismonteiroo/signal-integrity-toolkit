@@ -654,3 +654,33 @@ details.help .inner a {
   margin-right: 2px;
   accent-color: var(--accent);
 }
+
+/* The heading of the file list, with its fold control. */
+.railhead {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 18px 0 8px;
+}
+
+.railhead h2 {
+  margin: 0;
+}
+
+.caret {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 3px;
+}
+
+.caret:hover {
+  background: #e3e9ef;
+  color: var(--ink);
+}

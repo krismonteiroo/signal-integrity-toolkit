@@ -120,8 +120,9 @@ def next_open_files(
     if trigger == "refresh":
         if not pressed:
             return keys
-        registry.clear()
-        return []
+        # Re-read, do not discard. A button called Refresh that empties the
+        # session is a button that does the opposite of what it says.
+        return registry.reload(keys)
 
     if isinstance(trigger, dict) and trigger.get("kind") == "close-file":
         if not pressed:
@@ -152,8 +153,10 @@ def next_open_files(
     return keys
 
 
-def next_comparisons(trigger: Any, data: Any, clicks: Any = None) -> dict[str, Any] | None:
-    """Return the comparison set after one interaction, or ``None`` for no change.
+def next_comparisons(
+    trigger: Any, data: Any, config: Any = None, clicks: Any = None
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Return the tab list and the surviving configuration, or ``None``.
 
     Adding a comparison makes it the open one. Dash lets the page say which
     tab is open, which ``st.tabs`` could not: there, a rebuilt strip always
@@ -166,28 +169,47 @@ def next_comparisons(trigger: Any, data: Any, clicks: Any = None) -> dict[str, A
     if not clicks:
         return None
 
-    held = dict(data or {"ids": ["1"], "active": "1", "config": {}})
+    held = dict(data or {"ids": ["1"], "active": "1"})
     ids = list(held.get("ids") or ["1"])
-    config = dict(held.get("config") or {})
+    settings = dict(config or {})
 
     if trigger == "cmp-add":
         fresh = str(max((int(item) for item in ids), default=0) + 1)
-        return {"ids": [*ids, fresh], "active": fresh, "config": config}
+        # Deliberately no entry for the new one: an unconfigured comparison
+        # opens on the defaults rather than inheriting whatever the previous
+        # tab happened to be showing.
+        return {"ids": [*ids, fresh], "active": fresh}, settings
 
     if isinstance(trigger, dict):
         set_id = str(trigger.get("id"))
         if trigger.get("kind") == "cmp-open" and set_id in ids:
-            return {"ids": ids, "active": set_id, "config": config}
+            return {"ids": ids, "active": set_id}, settings
         if trigger.get("kind") == "cmp-close" and len(ids) > 1 and set_id in ids:
             remaining = [item for item in ids if item != set_id]
-            config.pop(set_id, None)
+            settings.pop(set_id, None)
             active = str(held.get("active"))
-            return {
-                "ids": remaining,
-                "active": remaining[0] if active == set_id else active,
-                "config": config,
-            }
+            return (
+                {"ids": remaining, "active": remaining[0] if active == set_id else active},
+                settings,
+            )
     return None
+
+
+def saved_comparison(
+    config: Any, set_id: str, *, files: Any, params: Any, interpolate: Any
+) -> dict[str, Any]:
+    """Return the configuration with one comparison's settings recorded.
+
+    Nothing wrote this before, which is why every tab opened on the defaults
+    and why a tab forgot what it was showing the moment another was opened.
+    """
+    settings = dict(config or {})
+    settings[set_id] = {
+        "files": list(files or []),
+        "params": [name for group in (params or []) for name in (group or [])],
+        "interpolate": bool(interpolate),
+    }
+    return settings
 
 
 def layout() -> html.Div:
@@ -200,7 +222,12 @@ def layout() -> html.Div:
         [
             dcc.Store(id="language", data=DEFAULT_LANGUAGE),
             dcc.Store(id="open-files", data=[]),
-            dcc.Store(id="comparisons", data={"ids": ["1"], "active": "1", "config": {}}),
+            dcc.Store(id="comparisons", data={"ids": ["1"], "active": "1"}),
+            # Each comparison's own files, parameters and interpolation
+            # choice. A separate store from the tab list on purpose: saving a
+            # setting must not redraw the page that is being edited, and the
+            # page is rebuilt whenever the tab list changes.
+            dcc.Store(id="comparison-config", data={}),
             # What Analyze is currently showing, kept where it is always
             # reachable. The download used to read the controls directly,
             # which the browser reported as an error whenever Compare was the
@@ -221,7 +248,19 @@ def layout() -> html.Div:
                             # is where the ReferenceErrors came from.
                             html.H2(id="lbl-upload"),
                             dcc.Upload(id="upload", className="dropzone", multiple=True),
-                            html.H2(id="lbl-loaded"),
+                            html.Div(
+                                className="railhead",
+                                children=[
+                                    html.Button(
+                                        "▾",
+                                        id="toggle-files",
+                                        className="caret",
+                                        n_clicks=0,
+                                    ),
+                                    html.H2(id="lbl-loaded"),
+                                ],
+                            ),
+                            dcc.Store(id="files-open", data=True),
                             html.Div(id="file-list"),
                             html.H2(id="lbl-size"),
                             html.Div(
@@ -412,6 +451,25 @@ def register(app: dash.Dash) -> None:
         )
 
     @app.callback(
+        Output("files-open", "data"),
+        Output("toggle-files", "children"),
+        Input("toggle-files", "n_clicks"),
+        State("files-open", "data"),
+        prevent_initial_call=True,
+    )
+    def _toggle_files(_clicks: Any, shown: Any) -> tuple[bool, str]:
+        """Fold the file list away, for when the list is longer than the screen."""
+        now = not bool(shown)
+        return now, "▾" if now else "▸"
+
+    @app.callback(
+        Output("file-list", "style"),
+        Input("files-open", "data"),
+    )
+    def _show_files(shown: Any) -> dict[str, str]:
+        return {} if shown else {"display": "none"}
+
+    @app.callback(
         Output("file-list", "children"),
         Input("open-files", "data"),
         Input("language", "data"),
@@ -481,9 +539,18 @@ def register(app: dash.Dash) -> None:
         Input("height", "value"),
         Input("width", "value"),
         Input("comparisons", "data"),
+        # State, not Input: saving a setting must not redraw the page the
+        # setting was just typed into.
+        State("comparison-config", "data"),
     )
     def _draw_page(
-        tab: Any, keys: Any, language: Any, height: Any, width: Any, comparisons: Any
+        tab: Any,
+        keys: Any,
+        language: Any,
+        height: Any,
+        width: Any,
+        comparisons: Any,
+        config: Any,
     ) -> Any:
         code = _language(language)
         networks = registry.networks(list(keys or []))
@@ -492,7 +559,7 @@ def register(app: dash.Dash) -> None:
             return views.message(translate("app.empty", code))
 
         if tab == "compare":
-            return _compare_page(networks, code, int(height or 430), comparisons)
+            return _compare_page(networks, code, int(height or 430), comparisons, config)
         return _analyze_page(networks, code)
 
     @app.callback(
@@ -613,6 +680,46 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                 id="analyze-params",
                 className="field",
             ),
+            html.Div(
+                className="toolrow",
+                children=[
+                    html.Div(
+                        className="field",
+                        children=[
+                            html.Label(translate("control.eps_eff", language)),
+                            dcc.Input(
+                                id="eps-eff",
+                                type="number",
+                                value=4.0,
+                                min=1.0,
+                                step=0.1,
+                                debounce=True,
+                                style={"width": "90px"},
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        className="field",
+                        children=[
+                            html.Label(translate("control.known_length", language)),
+                            dcc.Input(
+                                id="known-length",
+                                type="number",
+                                placeholder="-",
+                                min=0,
+                                step=0.1,
+                                debounce=True,
+                                style={"width": "110px"},
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        translate("control.eps_eff_help", language),
+                        className="hint",
+                        style={"flex": "1", "minWidth": "220px"},
+                    ),
+                ],
+            ),
             html.Div(id="analyze-body"),
         ]
     )
@@ -656,10 +763,20 @@ def _register_analysis(app: dash.Dash) -> None:
         Input({"kind": "analyze-param", "name": ALL}, "value"),
         Input("language", "data"),
         Input("height", "value"),
+        Input("eps-eff", "value"),
+        Input("known-length", "value"),
         State("open-files", "data"),
     )
     def _draw(
-        label: Any, kind: Any, band: Any, ticked: Any, language: Any, height: Any, keys: Any
+        label: Any,
+        kind: Any,
+        band: Any,
+        ticked: Any,
+        language: Any,
+        height: Any,
+        eps_eff: Any,
+        known_mm: Any,
+        keys: Any,
     ) -> Any:
         code = _language(language)
         networks = registry.networks(list(keys or []))
@@ -700,6 +817,18 @@ def _register_analysis(app: dash.Dash) -> None:
         blocks.append(views.download_row("dl", code, chosen.n_ports > 1))
 
         reading = state.interpret_network(chosen, language=code)
+
+        # The geometry reading needs a permittivity, which the file does not
+        # carry, so it is appended only once the page has been given one.
+        geometry = state.interpret_length(
+            chosen,
+            float(eps_eff) if eps_eff else 0.0,
+            (float(known_mm) / 1e3) if known_mm else None,
+            language=code,
+        )
+        if geometry is not None:
+            reading = [*reading, geometry]
+
         if reading:
             blocks.append(
                 html.Div(
@@ -755,12 +884,13 @@ def _compare_page(
     language: Language,
     height: int,
     comparisons: Any,
+    config: Any = None,
 ) -> Any:
     """Return the Compare tab: a browser-style strip of comparisons."""
     if len(networks) < _MIN_FILES_TO_COMPARE:
         return views.message(translate("compare.need_two_files", language), "warn")
 
-    data = comparisons or {"ids": ["1"], "active": "1", "config": {}}
+    data = comparisons or {"ids": ["1"], "active": "1"}
     ids = list(data.get("ids") or ["1"])
     active = str(data.get("active") or ids[0])
 
@@ -802,9 +932,11 @@ def _compare_page(
     )
 
     labels = [network.label for network in networks]
-    config = (data.get("config") or {}).get(active, {})
-    files = [name for name in config.get("files", labels[:2]) if name in labels] or labels[:2]
-    params = config.get("params", ["S21"])
+    # A comparison with nothing saved opens on the defaults; one that has
+    # been used opens on what it was last showing.
+    saved = (config or {}).get(active, {})
+    files = [name for name in saved.get("files", labels[:2]) if name in labels] or labels[:2]
+    params = saved.get("params", ["S21"])
 
     return html.Div(
         [
@@ -836,7 +968,7 @@ def _compare_page(
                                         "value": "on",
                                     }
                                 ],
-                                value=["on"] if config.get("interpolate") else [],
+                                value=["on"] if saved.get("interpolate") else [],
                             ),
                         ],
                     ),
@@ -863,17 +995,33 @@ def _register_comparison(app: dash.Dash) -> None:
 
     @app.callback(
         Output("comparisons", "data"),
+        Output("comparison-config", "data"),
         Input("cmp-add", "n_clicks"),
         Input({"kind": "cmp-close", "id": ALL}, "n_clicks"),
         Input({"kind": "cmp-open", "id": ALL}, "n_clicks"),
         State("comparisons", "data"),
+        State("comparison-config", "data"),
         prevent_initial_call=True,
     )
-    def _manage(_add: Any, _close: Any, _open: Any, data: Any) -> Any:
-        changed = next_comparisons(callback_context.triggered_id, data, _clicks_behind())
+    def _manage(_add: Any, _close: Any, _open: Any, data: Any, config: Any) -> Any:
+        changed = next_comparisons(callback_context.triggered_id, data, config, _clicks_behind())
         if changed is None:
             raise dash.exceptions.PreventUpdate
         return changed
+
+    @app.callback(
+        Output("comparison-config", "data", allow_duplicate=True),
+        Input("cmp-files", "value"),
+        Input("cmp-interpolate", "value"),
+        Input({"kind": "cmp-param", "name": ALL}, "value"),
+        State("comparisons", "data"),
+        State("comparison-config", "data"),
+        prevent_initial_call=True,
+    )
+    def _remember(files: Any, interpolate: Any, params: Any, data: Any, config: Any) -> Any:
+        """Record what the open comparison is showing, so it survives a switch."""
+        active = str((data or {}).get("active") or "1")
+        return saved_comparison(config, active, files=files, params=params, interpolate=interpolate)
 
     @app.callback(
         Output("cmp-params", "children"),
@@ -926,13 +1074,28 @@ def _register_comparison(app: dash.Dash) -> None:
             return problems or views.message(translate("compare.choose_two", code), "warn")
 
         figure = interactive.comparison_figure(comparisons, height=int(height or 430))
-        blocks: list[Any] = [
-            *problems,
+        blocks: list[Any] = [*problems]
+
+        # Interpolation that changed nothing is not a failure, but saying
+        # nothing about it looks like one: the box is ticked and the chart is
+        # identical. Which of the two happened is worth a sentence.
+        if interpolate:
+            resampled = next((item for item in comparisons if item.aligned), None)
+            blocks.append(
+                views.message(
+                    translate("compare.interpolated", code, method=resampled.method)
+                    if resampled is not None
+                    else translate("compare.already_shared", code),
+                    "note" if resampled is not None else "warn",
+                )
+            )
+
+        blocks.append(
             html.Div(
                 className="card chartcard",
                 children=dcc.Graph(figure=figure, config={"displaylogo": False}),
-            ),
-        ]
+            )
+        )
 
         reading: list[Any] = []
         for comparison in comparisons:

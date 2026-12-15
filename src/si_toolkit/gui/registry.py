@@ -35,6 +35,7 @@ __all__ = [
     "open_sample",
     "open_upload",
     "outcome",
+    "reload",
 ]
 
 _LOCK = threading.Lock()
@@ -95,7 +96,33 @@ def forget(key: str) -> None:
         _OPEN.pop(key, None)
 
 
+def reload(keys: list[str]) -> list[str]:
+    """Re-read what is open from disk, keeping it open.
+
+    This is what Refresh does. It used to call :func:`clear`, which emptied
+    the session - so pressing a button labelled "Refresh" threw away the
+    files being analysed, which is the opposite of refreshing them.
+
+    A file still on disk is parsed again, so an edited Touchstone shows its
+    new contents. An upload whose staged copy has gone is kept as it is
+    rather than being dropped: the browser cannot hand the bytes over twice,
+    and losing the file would again be worse than showing the old one.
+    """
+    kept: list[str] = []
+    for key in keys:
+        loaded = outcome(key)
+        if loaded is None:
+            continue
+
+        network = loaded.network
+        if network is not None and network.path.is_file():
+            forget(key)
+            _store(key, state.load_path(network.path, label=network.label))
+        kept.append(key)
+    return kept
+
+
 def clear() -> None:
-    """Drop everything. Used by Refresh, and by the tests between cases."""
+    """Drop everything. Used by the tests between cases; Refresh reloads."""
     with _LOCK:
         _OPEN.clear()

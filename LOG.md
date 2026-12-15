@@ -584,3 +584,87 @@ newly-created-button trap guarded everywhere else.
 
 1260 tests pass (1175 without the `[gui]` extra), ruff and `mypy --strict`
 clean.
+
+---
+
+## 2026-12-15 (night) — four reported faults fixed, and the length estimate shipped
+
+**Status.** 1339 tests pass (1241 without the `[gui]` extra), ruff and
+`mypy --strict` clean. Nothing pushed; no remote.
+
+Kris reported four faults and asked for the functionality tests to be redone.
+Each was reproduced before being touched, and each fix carries both a pure
+test and a browser journey.
+
+### 1. Refresh emptied the app
+
+It called `registry.clear()`. A button called Refresh that throws away the
+files being analysed does the opposite of what it says. It now **re-reads**
+every open file from disk (`registry.reload`): an edited Touchstone shows its
+new contents, and an upload whose staged copy is gone is kept as it is,
+because the browser cannot hand the same bytes over twice.
+
+### 2. The comparison tabs forgot their settings, and a new tab copied the old
+
+Diagnosed by grep before anything else: the per-tab `config` was **read in
+six places and written in zero**. Every tab therefore rendered the defaults -
+which also explains "the new tab copies the previous one": both were showing
+the same fallback.
+
+The configuration now lives in its own `dcc.Store`, written by a dedicated
+callback whenever a file, parameter or the interpolation box changes, and
+read back (as `State`, so saving never redraws the page being edited) when a
+tab is drawn. A new comparison deliberately gets **no** entry, so it opens on
+the defaults rather than inheriting anything. `saved_comparison()` is pure
+and tested directly, including that an emptied selection stays empty rather
+than springing back.
+
+### 3. "Interpolate onto a shared axis" appeared to do nothing
+
+It was doing exactly the right thing: with two files already sampling the
+same frequencies there is nothing to interpolate, so the chart is unchanged.
+The defect was silence - a ticked box with no visible effect reads as broken.
+The page now says which of the two happened: a note naming the resampling
+method when it resampled, and "these files already sample the same
+frequencies" when there was nothing to do. Both halves have a browser
+journey, the second using the 4-port (whose grid genuinely differs).
+
+### 4. The file list takes space
+
+A fold control (▾/▸) beside "Loaded files" hides the list. State in a store,
+visibility by style - the rows are not destroyed, so nothing is re-parsed on
+unfold.
+
+### New: geometry from the group delay
+
+`core/length.py`, from τg = ℓ·√εeff/c, both directions:
+
+- given a permittivity, the **length the delay implies** - is this the 10 mm
+  coupon or the 50 mm one;
+- given the known length, the **effective permittivity that falls out** -
+  what the board achieved, against what the stack-up promised. The direction
+  that is usually worth more, since the length is on the drawing.
+
+Closed-form checks: the shipped 10 mm / εeff 3.6 line gives both numbers back
+from its own measured delay to 1-2%. Refusals for zero or negative delay (a
+null makes group delay negative; a length from it is nonsense) and for
+εeff < 1 (faster than light in vacuum: a typo, not a result). Agreement is
+judged to 5% and named as a working convention - about the precision a
+laminate's permittivity is known to in the first place.
+
+On the page: two fields on Analyze (εeff, defaulting to 4.0, and an optional
+known length in mm). The reading gains a **Length** line, stated as an
+implication with its assumption named, never as a measurement; the basis line
+warns that launch/connector delay is counted as though it were line. Verified
+on screen: the 10 mm line at εeff 3.6 and 10 mm given reads "out by +0.0%,
+which puts the effective permittivity at 3.60", verdict green.
+
+### The tests, redone
+
+The comparison-tab section of `test_web.py` was rewritten around the new
+split (`next_comparisons` returns tabs and config; `saved_comparison` is the
+write path). The two Refresh tests that encoded the old clear-everything
+behaviour were replaced by three encoding the new contract. `test_length.py`
+is new (14 tests). Seven new browser journeys cover the four faults end to
+end plus both directions of the geometry estimate. 29 journeys total, all
+driving the real page through Chrome.

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -28,6 +29,7 @@ from si_toolkit.gui.app import (
     layout,
     next_comparisons,
     next_open_files,
+    saved_comparison,
 )
 from si_toolkit.gui.flags import flag_src
 from si_toolkit.io.loader import load_network
@@ -180,13 +182,23 @@ def test_closing_one_file_leaves_the_others() -> None:
     assert keys == ["line_lossy_10mm"]
 
 
-def test_refresh_closes_everything() -> None:
-    registry.open_sample(LOSSY)
+def test_refresh_keeps_the_files_it_refreshes() -> None:
+    """Reported: Refresh emptied the session.
 
-    keys = next_open_files("refresh", chosen=[], contents=None, names=None, current=["x"], clicks=1)
+    A button called Refresh that throws away the files being analysed does
+    the opposite of what it says. It re-reads them instead.
+    """
+    key = registry.open_sample(LOSSY)
+    before = registry.outcome(key)
 
-    assert keys == []
-    assert registry.outcome("line_lossy_10mm") is None
+    keys = next_open_files("refresh", chosen=[], contents=None, names=None, current=[key], clicks=1)
+
+    assert keys == [key], "Refresh must not close anything"
+    after = registry.outcome(key)
+    assert after is not None
+    assert after is not before, "and must actually re-read it"
+    assert after.network is not None
+    assert after.network.n_ports == 2
 
 
 def test_an_upload_is_opened_from_its_payload() -> None:
@@ -210,6 +222,9 @@ def test_an_upload_is_opened_from_its_payload() -> None:
 # ------------------------------------------------------ the comparison tabs
 
 
+HELD = {"ids": ["1", "2"], "active": "2"}
+
+
 def test_a_new_comparison_is_the_one_you_land_on() -> None:
     """The limitation Dash removes.
 
@@ -217,51 +232,139 @@ def test_a_new_comparison_is_the_one_you_land_on() -> None:
     comparison took the view back to the beginning. Here the page says which
     tab is open.
     """
-    after = next_comparisons("cmp-add", {"ids": ["1"], "active": "1", "config": {}}, 1)
+    tabs, _ = next_comparisons("cmp-add", {"ids": ["1"], "active": "1"}, {}, 1)
 
-    assert after == {"ids": ["1", "2"], "active": "2", "config": {}}
+    assert tabs == {"ids": ["1", "2"], "active": "2"}
+
+
+def test_a_new_comparison_does_not_inherit_the_last_one() -> None:
+    """Reported: opening a tab showed a copy of the one before it."""
+    _, config = next_comparisons("cmp-add", HELD, {"2": {"params": ["S11"]}}, 1)
+
+    assert "3" not in config, "the new comparison must start on the defaults"
+    assert config["2"] == {"params": ["S11"]}, "and must not disturb the old one"
 
 
 def test_closing_the_open_comparison_falls_back_to_the_first() -> None:
-    after = next_comparisons(
-        {"kind": "cmp-close", "id": "2"},
-        {"ids": ["1", "2"], "active": "2", "config": {"2": {"params": ["S11"]}}},
-        1,
+    tabs, config = next_comparisons(
+        {"kind": "cmp-close", "id": "2"}, HELD, {"2": {"params": ["S11"]}}, 1
     )
 
-    assert after is not None
-    assert after["ids"] == ["1"]
-    assert after["active"] == "1"
-    assert "2" not in after["config"], "a closed comparison must not leave its settings"
+    assert tabs == {"ids": ["1"], "active": "1"}
+    assert "2" not in config, "a closed comparison must not leave its settings"
 
 
 def test_closing_one_that_is_not_open_keeps_your_place() -> None:
-    after = next_comparisons(
-        {"kind": "cmp-close", "id": "1"}, {"ids": ["1", "2"], "active": "2", "config": {}}, 1
-    )
+    tabs, _ = next_comparisons({"kind": "cmp-close", "id": "1"}, HELD, {}, 1)
 
-    assert after is not None
-    assert after["active"] == "2"
+    assert tabs["active"] == "2"
 
 
 def test_the_last_comparison_cannot_be_closed() -> None:
     """Closing the only one would leave the tab with nothing in it."""
     held = {"ids": ["1"], "active": "1"}
 
-    assert next_comparisons({"kind": "cmp-close", "id": "1"}, held, 1) is None
+    assert next_comparisons({"kind": "cmp-close", "id": "1"}, held, {}, 1) is None
 
 
 def test_clicking_a_comparison_opens_it() -> None:
-    after = next_comparisons(
-        {"kind": "cmp-open", "id": "1"}, {"ids": ["1", "2"], "active": "2", "config": {}}, 1
-    )
+    tabs, _ = next_comparisons({"kind": "cmp-open", "id": "1"}, HELD, {}, 1)
 
-    assert after is not None
-    assert after["active"] == "1"
+    assert tabs["active"] == "1"
 
 
 def test_an_unknown_trigger_changes_nothing() -> None:
-    assert next_comparisons("something-else", {"ids": ["1"], "active": "1"}, 1) is None
+    assert next_comparisons("something-else", HELD, {}, 1) is None
+
+
+# ----------------------------------------- a comparison remembers its settings
+
+
+def test_a_comparison_records_what_it_is_showing() -> None:
+    """Nothing wrote this before, which is why every tab opened on defaults."""
+    config = saved_comparison(
+        {},
+        "1",
+        files=["a", "b"],
+        params=[["S11"], [], ["S21"]],
+        interpolate=["on"],
+    )
+
+    assert config["1"] == {
+        "files": ["a", "b"],
+        "params": ["S11", "S21"],
+        "interpolate": True,
+    }
+
+
+def test_recording_one_comparison_leaves_the_others_alone() -> None:
+    """Two comparisons side by side is the whole point of having two."""
+    before = {"1": {"files": ["a", "b"], "params": ["S12"], "interpolate": False}}
+
+    after = saved_comparison(before, "2", files=["c", "d"], params=[["S21"]], interpolate=[])
+
+    assert after["1"] == before["1"]
+    assert after["2"]["files"] == ["c", "d"]
+
+
+def test_an_emptied_selection_is_recorded_as_empty() -> None:
+    """Clearing every box must not read as "no preference" and spring back."""
+    config = saved_comparison({}, "1", files=[], params=[[], []], interpolate=[])
+
+    assert config["1"]["params"] == []
+    assert config["1"]["interpolate"] is False
+
+
+def test_a_saved_comparison_survives_a_round_trip_through_the_page() -> None:
+    """What the store holds has to be what the page puts back on screen."""
+    from si_toolkit.gui.app import _compare_page
+
+    registry.open_sample(IDEAL)
+    registry.open_sample(LOSSY)
+    registry.open_sample(MISMATCHED)
+    networks = registry.networks(["line_ideal_10mm", "line_lossy_10mm", "line_mismatched_50mm"])
+
+    config = saved_comparison(
+        {},
+        "1",
+        files=["line_lossy_10mm", "line_mismatched_50mm"],
+        params=[["S12"]],
+        interpolate=["on"],
+    )
+    page = _compare_page(networks, "en", 430, {"ids": ["1"], "active": "1"}, config)
+
+    rendered = {str(marker): marker for marker in ids_in(page)}
+    assert "cmp-files" in rendered
+    chosen = _find(page, "cmp-files")
+    assert chosen.value == ["line_lossy_10mm", "line_mismatched_50mm"]
+    assert _find(page, "cmp-interpolate").value == ["on"]
+    ticked = [
+        marker["name"]
+        for marker in ids_in(page)
+        if isinstance(marker, dict) and marker.get("kind") == "cmp-param"
+    ]
+    assert "S12" in ticked
+
+
+def _find(tree: object, marker: str) -> Any:
+    """Return the component in a tree carrying one id."""
+    found: list[Any] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, (list, tuple)):
+            for item in node:
+                walk(item)
+            return
+        if getattr(node, "id", None) == marker:
+            found.append(node)
+        children = getattr(node, "children", None)
+        if children is not None:
+            walk(children)
+
+    walk(tree)
+    if not found:
+        raise AssertionError(f"{marker} is not in the page")
+    return found[0]
 
 
 # ------------------------------------------------------------ the fragments
@@ -450,24 +553,48 @@ def test_a_newly_created_refresh_button_does_not_wipe_the_session() -> None:
     assert registry.outcome("line_lossy_10mm") is not None
 
 
-def test_a_pressed_refresh_button_still_clears_everything() -> None:
-    registry.open_sample(LOSSY)
+def test_refresh_rereads_an_edited_file(tmp_path: Path) -> None:
+    """Re-reading is the point: an edited Touchstone must show its new self."""
+    staged = tmp_path / "probe.s2p"
+    staged.write_bytes(LOSSY.read_bytes())
+    key = registry.open_sample(staged)
+    loaded = registry.outcome(key)
+    assert loaded is not None and loaded.network is not None
+    assert loaded.network.frequency.n_points == 400
 
-    keys = next_open_files(
-        "refresh", chosen=[], contents=None, names=None, current=["line_lossy_10mm"], clicks=1
-    )
+    staged.write_bytes(COUPLED.read_bytes())
+    next_open_files("refresh", chosen=[], contents=None, names=None, current=[key], clicks=1)
 
-    assert keys == []
-    assert registry.outcome("line_lossy_10mm") is None
+    reread = registry.outcome(key)
+    assert reread is not None
+    assert reread.network is None, "a 4-port written to an .s2p cannot be read as one"
+    assert reread.error, "and the list has to be able to say why"
+
+
+def test_refresh_keeps_an_upload_whose_staging_has_gone() -> None:
+    """The browser cannot hand the same bytes over twice.
+
+    Dropping the file would be worse than showing the one already parsed, so
+    an upload with no file left behind it is kept exactly as it is.
+    """
+    key = registry.open_upload("measured.s2p", LOSSY.read_bytes())
+    loaded = registry.outcome(key)
+    assert loaded is not None and loaded.network is not None
+    loaded.network.path.unlink(missing_ok=True)
+
+    keys = next_open_files("refresh", chosen=[], contents=None, names=None, current=[key], clicks=1)
+
+    assert keys == [key]
+    assert registry.outcome(key) is loaded
 
 
 def test_a_newly_created_tab_control_does_not_add_or_close_a_comparison() -> None:
     """The tab strip re-creates its + and x every time it is redrawn."""
-    held = {"ids": ["1", "2"], "active": "2", "config": {}}
+    held = {"ids": ["1", "2"], "active": "2"}
 
-    assert next_comparisons("cmp-add", held, 0) is None
-    assert next_comparisons({"kind": "cmp-close", "id": "2"}, held, None) is None
-    assert next_comparisons({"kind": "cmp-open", "id": "1"}, held, 0) is None
+    assert next_comparisons("cmp-add", held, {}, 0) is None
+    assert next_comparisons({"kind": "cmp-close", "id": "2"}, held, {}, None) is None
+    assert next_comparisons({"kind": "cmp-open", "id": "1"}, held, {}, 0) is None
 
 
 # ------------------------------------------------------------- the downloads

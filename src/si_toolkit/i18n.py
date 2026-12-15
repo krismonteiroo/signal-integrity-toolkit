@@ -163,6 +163,23 @@ _TEXT: dict[str, dict[Language, str]] = {
     "control.as_loss": {"en": "Plot as positive loss", "pt": "Plotar como perda positiva"},
     "control.unwrap": {"en": "Unwrap phase", "pt": "Desdobrar a fase"},
     "control.pairs": {"en": "Differential pairs", "pt": "Pares diferenciais"},
+    "control.eps_eff": {"en": "Effective permittivity", "pt": "Permissividade efetiva"},
+    "control.eps_eff_help": {
+        "en": "Used to turn the group delay into a length. The file does not carry "
+        "it, so it has to be assumed.",
+        "pt": "Usada para converter o group delay em comprimento. O arquivo não a "
+        "carrega, então precisa ser assumida.",
+    },
+    "control.known_length": {
+        "en": "Known length (mm, optional)",
+        "pt": "Comprimento conhecido (mm, opcional)",
+    },
+    "control.known_length_help": {
+        "en": "If you know how long it is, the permittivity becomes the figure that "
+        "falls out instead - which is usually the one worth having.",
+        "pt": "Se você sabe o comprimento, a permissividade passa a ser o valor que "
+        "resulta - normalmente o que mais interessa.",
+    },
     "control.pairs_help": {
         "en": "Which single-ended ports form each pair. This cannot be inferred from "
         "the file: a wrong pairing does not raise, it returns a well-behaved and "
@@ -219,6 +236,20 @@ _TEXT: dict[str, dict[Language, str]] = {
         "calculados.",
     },
     "compare.resampled": {"en": "Resampled", "pt": "Reamostrado"},
+    "compare.already_shared": {
+        "en": "These files already sample the same frequencies, so there is nothing "
+        "to interpolate and the chart is unchanged. The option matters only when "
+        "the sweeps differ.",
+        "pt": "Estes arquivos já medem as mesmas frequências, então não há o que "
+        "interpolar e o gráfico não muda. A opção só importa quando as varreduras "
+        "são diferentes.",
+    },
+    "compare.interpolated": {
+        "en": "Resampled onto a shared axis: {method}. The points between the "
+        "measured ones are computed, not measured.",
+        "pt": "Reamostrado para um eixo comum: {method}. Os pontos entre os medidos "
+        "são calculados, não medidos.",
+    },
     "compare.parameter": {"en": "Parameter", "pt": "Parâmetro"},
     "compare.against": {"en": "Against reference", "pt": "Contra a referência"},
     "compare.worst": {"en": "Worst deviation (dB)", "pt": "Maior desvio (dB)"},
@@ -370,6 +401,7 @@ _TEXT: dict[str, dict[Language, str]] = {
         "pt": "Desvio do insertion loss",
     },
     "obs.topic.structure": {"en": "Structure", "pt": "Estrutura"},
+    "obs.topic.length": {"en": "Length", "pt": "Comprimento"},
     "obs.topic.comparability": {"en": "Comparability", "pt": "Comparabilidade"},
     "obs.topic.difference": {"en": "Difference", "pt": "Diferença"},
     "obs.topic.file_quality": {"en": "File quality", "pt": "Qualidade do arquivo"},
@@ -589,6 +621,44 @@ _TEXT: dict[str, dict[Language, str]] = {
         "without assuming a propagation velocity.",
         "pt": "Interferência periódica entre duas reflexões; o tempo decorre daí sem "
         "supor uma velocidade de propagação.",
+    },
+    "obs.length.finding": {
+        "en": "The delay implies a physical length of {length} mm, taking the "
+        "effective permittivity as {eps}.",
+        "pt": "O atraso implica um comprimento físico de {length} mm, tomando a "
+        "permissividade efetiva como {eps}.",
+    },
+    "obs.length.evidence": {
+        "en": "{delay} ps of propagation at {velocity}% of the speed of light.",
+        "pt": "{delay} ps de propagação a {velocity}% da velocidade da luz.",
+    },
+    "obs.length.basis": {
+        "en": "Length = c * delay / sqrt(eps_eff), for a uniform line. Any launch "
+        "or connector delay is counted here as though it were line, which makes "
+        "the figure read long.",
+        "pt": "Comprimento = c * atraso / sqrt(eps_eff), para uma linha uniforme. "
+        "Qualquer atraso de lançamento ou de conector é contado aqui como se fosse "
+        "linha, o que faz o valor sair maior.",
+    },
+    "obs.length.compared": {
+        "en": "The delay implies {length} mm against the {known} mm given, out by "
+        "{gap}%, which puts the effective permittivity at {eps}.",
+        "pt": "O atraso implica {length} mm contra os {known} mm informados, uma "
+        "diferença de {gap}%, o que coloca a permissividade efetiva em {eps}.",
+    },
+    "obs.length.compared_evidence": {
+        "en": "{delay} ps of propagation; the length above assumed eps_eff {assumed}.",
+        "pt": "{delay} ps de propagação; o comprimento acima assumiu eps_eff {assumed}.",
+    },
+    "obs.length.compared_basis": {
+        "en": "With the length known, the permittivity is the figure that falls "
+        "out - what the board achieved, against what the stack-up promised. "
+        "Agreement is judged to 5%, about what a laminate's permittivity is known "
+        "to in the first place.",
+        "pt": "Com o comprimento conhecido, a permissividade é o valor que resulta "
+        "- o que a placa alcançou, contra o que o empilhamento prometia. A "
+        "concordância é julgada a 5%, mais ou menos a precisão com que se conhece a "
+        "permissividade de um laminado.",
     },
     # --------------------------------------------------- the comparison
     "obs.incomparable.finding": {

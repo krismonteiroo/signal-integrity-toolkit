@@ -443,3 +443,144 @@ def test_the_comparison_download_names_its_parameter(page: Page) -> None:
 
     assert download.suggested_filename == "comparison_S21.csv"
     assert Path(download.path()).read_bytes().startswith(b"frequency_hz")
+
+
+# ---------------------------------------------- the four reported faults
+
+
+def test_refresh_keeps_the_files_on_screen(page: Page) -> None:
+    """Reported: pressing Refresh emptied the app."""
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+    page.wait_for_selector("table.grid", timeout=30_000)
+
+    page.click("#refresh")
+    page.wait_for_timeout(3500)
+
+    assert page.locator("#file-list .filerow").count() == 2, "Refresh emptied the session"
+    assert page.locator("table.grid").count() >= 1, "and the analysis went with it"
+    assert errors_on(page) == []
+
+
+def test_the_file_list_folds_away(page: Page) -> None:
+    """Asked for: a way to reclaim the space a long list takes."""
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+    assert page.locator("#file-list .filerow").first.is_visible()
+
+    page.click("#toggle-files")
+    page.wait_for_timeout(1200)
+    assert not page.locator("#file-list .filerow").first.is_visible()
+
+    page.click("#toggle-files")
+    page.wait_for_timeout(1200)
+    assert page.locator("#file-list .filerow").first.is_visible()
+
+
+def test_a_comparison_keeps_its_settings_when_you_leave_and_return(page: Page) -> None:
+    """Reported: a tab forgot what it was showing, and a new one copied it."""
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+    open_sample(page, "line_ideal_10mm")
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
+    page.wait_for_selector(".cmpstrip", timeout=30_000)
+
+    # Give the first comparison a parameter it does not have by default.
+    page.locator(".params > label", has_text="S12").locator("input").check()
+    page.wait_for_timeout(2000)
+    assert page.locator(".params input:checked").count() == 2
+
+    # A second comparison must open on the defaults, not on a copy.
+    page.click("#cmp-add")
+    page.wait_for_timeout(2500)
+    assert "2" in page.locator(".cmptab.on").inner_text()
+    assert page.locator(".params input:checked").count() == 1, "the new tab copied the old one"
+
+    # Change it, then go back: each must be as it was left.
+    page.locator(".params > label", has_text="S11").locator("input").check()
+    page.wait_for_timeout(2000)
+
+    page.locator(".cmptab", has_text="1").first.locator(".label").click()
+    page.wait_for_timeout(2500)
+    first = {
+        box.inner_text().strip()
+        for box in page.locator(".params > label").all()
+        if box.locator("input").is_checked()
+    }
+    assert first == {"S21", "S12"}, f"comparison 1 came back as {first}"
+
+    page.locator(".cmptab", has_text="2").first.locator(".label").click()
+    page.wait_for_timeout(2500)
+    second = {
+        box.inner_text().strip()
+        for box in page.locator(".params > label").all()
+        if box.locator("input").is_checked()
+    }
+    assert second == {"S21", "S11"}, f"comparison 2 came back as {second}"
+
+
+def test_interpolating_says_what_it_did(page: Page) -> None:
+    """Reported: ticking interpolate appeared to do nothing.
+
+    With two files on the same frequency axis there is genuinely nothing to
+    interpolate, so the chart is right to be unchanged - but the page has to
+    say so rather than leave a ticked box and no visible effect.
+    """
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
+    page.wait_for_selector("#cmp-body .js-plotly-plot", timeout=30_000)
+
+    page.locator("#cmp-interpolate input").check()
+    page.wait_for_timeout(3000)
+
+    said = page.locator("#cmp-body").inner_text()
+    assert "already sample the same frequencies" in said
+    assert errors_on(page) == []
+
+
+def test_interpolating_files_on_different_axes_resamples_them(page: Page) -> None:
+    """The other half: when it does something, it says that instead."""
+    open_sample(page, SAMPLE_A)
+    open_sample(page, "coupled_pair_30mm")
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
+    page.wait_for_selector("#cmp-body .js-plotly-plot", timeout=30_000)
+
+    page.locator("#cmp-interpolate input").check()
+    page.wait_for_timeout(3000)
+
+    said = page.locator("#cmp-body").inner_text()
+    assert "Resampled onto a shared axis" in said
+    assert "computed, not measured" in said
+
+
+# ------------------------------------------------- the geometry from the delay
+
+
+def test_the_delay_gives_the_length_of_a_known_line(page: Page) -> None:
+    """The shipped 10 mm line, read back from its own group delay."""
+    open_sample(page, "line_lossy_10mm")
+    page.wait_for_selector("#eps-eff", timeout=30_000)
+
+    page.fill("#eps-eff", "3.6")
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(3000)
+
+    said = page.locator(".main").inner_text()
+    assert "Length" in said
+    assert "10.0" in said or "9.9" in said, f"no 10 mm in: {said[-400:]}"
+
+
+def test_giving_the_length_turns_the_answer_into_a_permittivity(page: Page) -> None:
+    """The direction worth more: what the board achieved, not what it promised."""
+    open_sample(page, "line_lossy_10mm")
+    page.wait_for_selector("#known-length", timeout=30_000)
+
+    page.fill("#eps-eff", "3.6")
+    page.fill("#known-length", "10")
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(3000)
+
+    said = page.locator(".main").inner_text()
+    assert "effective permittivity at 3.6" in said or "permissividade" in said
+    assert errors_on(page) == []
