@@ -1,6 +1,8 @@
 # TDR mode — implementation plan
 
-v0.1 · 2026-12-15 · status: planned, not started
+v0.2 · 2026-12-15 · status: planned, not started
+
+> v0.2: Kris directed a fully customizable mode - selectable window families and connector de-embedding by time gating with markers moved **into** scope; open question 1 is thereby answered (expose the window from day one).
 
 Time-domain reflectometry computed from the measured S-parameters: turn
 S11(f) into Γ(t), read it as an impedance profile along the line, and say
@@ -14,6 +16,18 @@ plan is the verification path that makes it shippable.
 **In:**
 
 - Step-response TDR of any reflection parameter (S11, S22, Sdd11 for pairs).
+- **Selectable window family**: rectangular (none), Hann, Hamming, Blackman,
+  and Kaiser with an exposed β. One implementation surface
+  (`window(kind, beta, n)`), every option tested against the staircase for
+  its documented main-lobe/side-lobe trade, and the active window always
+  named on the chart.
+- **Connector de-embedding by time gating.** Two markers on the time/distance
+  axis - draggable on the chart, mirrored by numeric fields - select the gate;
+  the reflection outside (or inside) the gate is removed in the time domain
+  and the gated response transformed back. Raw and gated are drawn together,
+  never gated alone: a gate is an edit of the data and must stay visible as
+  one. Gate edges get their own soft window (configurable roll-off) because a
+  hard gate rings.
 - The impedance profile `Z(t) = Z0 · (1 + Γstep(t)) / (1 − Γstep(t))`.
 - A distance axis `d = t · c / (2·√εeff)` driven by the **same εeff field the
   geometry card already owns** — one assumption, entered once, used by both.
@@ -27,11 +41,10 @@ plan is the verification path that makes it shippable.
 
 **Out (v2 or never):**
 
-- Time gating / de-embedding by gating. Changes the data; needs its own
-  verification story.
 - Peeling / layer-stripping impedance correction. The plain profile is biased
   behind the first discontinuity; v1 states that limitation instead of
-  correcting it.
+  correcting it - gating removes a connector's *reflection*, it does not
+  undo the masking it causes further down, and the plan says so on the chart.
 - TDT (transmission) and eye-related time analyses.
 
 ## 2. The signal path
@@ -39,7 +52,7 @@ plan is the verification path that makes it shippable.
 ```
 S11(f), uniform grid, f1..fN
   → DC point synthesis            (the hard part — §3)
-  → window w(f)                   (Kaiser, β configurable; default β≈6)
+  → window w(f)                   (selected family; Kaiser β≈6 the default)
   → zero-pad to M ≥ 8N            (interpolates the time curve, adds no info)
   → real IFFT → γ(t)              (impulse response)
   → cumulative sum → Γstep(t)     (step response)
@@ -95,14 +108,23 @@ the profile but flag it).
 3. **Cross-check against scikit-rf** (`Network.step_response` /
    time-domain utilities), tolerance documented — same pattern as the group
    delay cross-check. Differences traced, not averaged away.
-4. Only then: GUI and CLI.
+4. **Gating verification**: extend the staircase generator with a
+   connector-like discontinuity (a short capacitive section) at a known
+   position before the line; gate it out; the plateau impedances must recover
+   to within a stated tolerance, and the gate's own ringing must stay below a
+   stated floor. Also the negative control: gating a region with nothing in
+   it must change the profile by less than the noise floor.
+5. Only then: GUI and CLI.
 
 ## 5. Surfaces
 
 - **GUI:** a fourth chart kind on Analyze — "TDR (impedance)" — appearing only
   for files that pass the preconditions. X axis in mm using the geometry
-  card's εeff; hover gives (distance, Z). Resolution/range/window as a caption
-  under the chart. One new reading entry (discontinuity locations).
+  card's εeff; hover gives (distance, Z). A TDR settings row: window family
+  dropdown, β field (Kaiser only), gate on/off, gate start/end (numeric fields
+  mirrored by draggable chart markers), gate roll-off. Raw and gated traces
+  overlaid. Resolution/range/window/gate as a caption under the chart. One
+  new reading entry (discontinuity locations).
 - **CLI:** `si-tool tdr FILE --eps-eff 4.0 [--param S11] [--beta 6]` writing
   the profile CSV and a PNG — same writers for browser and terminal, as with
   everything else.
@@ -115,8 +137,9 @@ the profile but flag it).
 | 1 | `core/tdr.py` + staircase dataset + closed-form tests | plateaus and positions within tolerance |
 | 2 | scikit-rf cross-check tests | agreement documented, discrepancies explained |
 | 3 | interpret entry + ripple-period consistency test | the two methods name the same round trip |
-| 4 | GUI chart kind + captions + exports | browser journeys green, screenshot reviewed |
-| 5 | CLI + README section + REFERENCES update | — |
+| 4 | time gating + connector dataset + gating tests | plateaus recover gated; negative control clean |
+| 5 | GUI chart kind + settings row + markers + exports | browser journeys green, screenshot reviewed |
+| 6 | CLI + README section + REFERENCES update | — |
 
 References to be added to `REFERENCES.md` when work starts: Bogatin ch. 8
 (TDR), Keysight AN 1287-12 (time-domain from VNA data, windowing and
@@ -125,8 +148,14 @@ annex for the causality/passivity interaction).
 
 ## 7. Open questions for Kris
 
-1. Default β for the Kaiser window — pick from the staircase, or expose from
-   day one? (Plan: pick by evidence, expose as advanced.)
-2. Is the staircase dataset enough, or add a stub/via-like capacitive
-   discontinuity to show a non-plateau signature?
-3. CLI priority: ship with the GUI step (4), or after?
+1. ~~Expose the window from day one?~~ **Answered (v0.2): yes - full
+   customization was the direction given.** Default stays Kaiser β≈6 so the
+   first render is sensible.
+2. ~~Add a capacitive discontinuity?~~ **Answered by the gating requirement:**
+   the connector-like discontinuity the gate is verified against doubles as
+   the non-plateau signature.
+3. CLI priority: ship with the GUI step, or after? (Gate markers are a GUI
+   affordance; the CLI would take the gate as `--gate start:stop` in mm.)
+4. Marker interaction: dragging on the chart needs a Plotly shape-drag
+   round trip per move. If it feels laggy over the remote desktop, are the
+   numeric fields alone acceptable for v1, with dragging in v2?

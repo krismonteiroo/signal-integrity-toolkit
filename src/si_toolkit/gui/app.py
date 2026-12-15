@@ -592,21 +592,61 @@ def register(app: dash.Dash) -> None:
             raise dash.exceptions.PreventUpdate from None
 
     @app.callback(
+        Output("geo-fixed", "data"),
+        Output({"kind": "geo-pin", "var": ALL}, "value"),
+        Output("geo-delay", "disabled"),
+        Output("geo-eps", "disabled"),
+        Output("geo-length", "disabled"),
+        Input({"kind": "geo-pin", "var": ALL}, "value"),
+        State("geo-fixed", "data"),
+        prevent_initial_call=True,
+    )
+    def _pin_geometry(_values: Any, fixed: Any) -> Any:
+        """Keep exactly one variable pinned.
+
+        Checking a pin moves it there; unchecking the only pin puts it back,
+        because zero pinned variables would leave the relation with two
+        unknowns and nothing to solve.
+        """
+        held = str(fixed or "delay")
+        trigger = callback_context.triggered_id
+        if isinstance(trigger, dict):
+            touched = str(trigger.get("var"))
+            if _clicks_behind():
+                held = touched
+            elif touched != held:
+                pass  # unchecking a non-pin is a no-op
+        order = [item["id"]["var"] for item in callback_context.inputs_list[0]]
+        checks = [["pin"] if name == held else [] for name in order]
+        return (
+            held,
+            checks,
+            held == "delay",
+            held == "eps",
+            held == "length",
+        )
+
+    @app.callback(
+        Output("geo-delay", "value"),
         Output("geo-eps", "value"),
         Output("geo-length", "value"),
-        Output("geo-delay", "children"),
+        Output("geo-measured", "children"),
+        Input("geo-delay", "value"),
         Input("geo-eps", "value"),
         Input("geo-length", "value"),
         Input("analyze-file", "value"),
+        State("geo-fixed", "data"),
         State("language", "data"),
         State("open-files", "data"),
         prevent_initial_call=True,
     )
-    def _sync_geometry(eps: Any, length_mm: Any, label: Any, language: Any, keys: Any) -> Any:
-        """Keep the two sides of the calculator agreeing.
+    def _sync_geometry(
+        delay_ps: Any, eps: Any, length_mm: Any, label: Any, fixed: Any, language: Any, keys: Any
+    ) -> Any:
+        """Keep the three sides of the calculator agreeing.
 
         A circular callback on purpose, in the documented synchronized-
-        components shape: both fields are inputs and outputs of this one
+        components shape: the fields are inputs and outputs of this one
         callback, and the side the user edited gets ``no_update`` back so the
         loop cannot chase its own tail.
         """
@@ -616,21 +656,72 @@ def register(app: dash.Dash) -> None:
         if chosen is None:
             raise dash.exceptions.PreventUpdate
 
+        measured = state.path_delay_s(chosen)
+        if measured is None:
+            raise dash.exceptions.PreventUpdate
+        shown = translate("geometry.measured", code, path="S21", delay=f"{measured * 1e12:.1f}")
+
         trigger = callback_context.triggered_id
-        edited = "length" if trigger == "geo-length" else "eps"
-        settled = state.sync_geometry(
-            chosen,
+        edited = {"geo-delay": "delay", "geo-eps": "eps", "geo-length": "length"}.get(str(trigger))
+
+        if edited is None:
+            # A change of file: reseed the measured delay and re-settle.
+            settled = state.solve_geometry(
+                fixed="delay",
+                edited="eps",
+                delay_ps=measured * 1e12,
+                eps_eff=float(eps) if eps else None,
+                length_mm=None,
+            )
+            return settled.delay_ps, settled.eps_eff, settled.length_mm, shown
+
+        settled = state.solve_geometry(
+            fixed=str(fixed or "delay"),
             edited=edited,
+            delay_ps=float(delay_ps) if delay_ps else None,
+            eps_eff=float(eps) if eps else None,
+            length_mm=float(length_mm) if length_mm else None,
+            fallback_delay_ps=measured * 1e12,
+        )
+        return (
+            dash.no_update if edited == "delay" else settled.delay_ps,
+            dash.no_update if edited == "eps" else settled.eps_eff,
+            dash.no_update if edited == "length" else settled.length_mm,
+            shown,
+        )
+
+    @app.callback(
+        Output({"kind": "cmpgeo-eps", "label": dash.MATCH}, "value"),
+        Output({"kind": "cmpgeo-len", "label": dash.MATCH}, "value"),
+        Input({"kind": "cmpgeo-eps", "label": dash.MATCH}, "value"),
+        Input({"kind": "cmpgeo-len", "label": dash.MATCH}, "value"),
+        State("open-files", "data"),
+        prevent_initial_call=True,
+    )
+    def _sync_comparison_geometry(eps: Any, length_mm: Any, keys: Any) -> Any:
+        """One two-way calculator per compared file, delay pinned to its own."""
+        trigger = callback_context.triggered_id
+        if not isinstance(trigger, dict):
+            raise dash.exceptions.PreventUpdate
+
+        label = str(trigger.get("label"))
+        networks = registry.networks(list(keys or []))
+        chosen = next((item for item in networks if item.label == label), None)
+        measured = state.path_delay_s(chosen) if chosen is not None else None
+        if measured is None:
+            raise dash.exceptions.PreventUpdate
+
+        edited = "eps" if trigger.get("kind") == "cmpgeo-eps" else "length"
+        settled = state.solve_geometry(
+            fixed="delay",
+            edited=edited,
+            delay_ps=measured * 1e12,
             eps_eff=float(eps) if eps else None,
             length_mm=float(length_mm) if length_mm else None,
         )
-        if settled.delay_s is None:
-            raise dash.exceptions.PreventUpdate
-
-        shown = translate("geometry.delay", code, path="S21", delay=f"{settled.delay_s * 1e12:.1f}")
-        if edited == "length":
-            return settled.eps_eff, dash.no_update, shown
-        return dash.no_update, settled.length_mm, shown
+        if edited == "eps":
+            return dash.no_update, settled.length_mm
+        return settled.eps_eff, dash.no_update
 
     _register_analysis(app)
     _register_comparison(app)
@@ -825,22 +916,68 @@ def _register_analysis(app: dash.Dash) -> None:
         return blocks, {"label": chosen.label, "kind": str(kind or "magnitude"), "params": names}
 
 
-def _geometry_card(network: NetworkFile, language: Language) -> html.Div:
-    """Return the delay-length-permittivity calculator, seeded from the file.
+def _geometry_variable(
+    name: str,
+    label: str,
+    value: float,
+    *,
+    fixed: bool,
+    pin_title: str,
+    minimum: float,
+    width: str,
+) -> html.Div:
+    """Return one variable of the geometry card: a pin, a label, a field.
 
-    The mean group delay is measured and shown; the permittivity and the
-    length are the same number seen from two sides, so the card holds one
-    field for each and editing either recomputes the other. Built already
-    settled - delay read, default permittivity applied, length computed - so
-    it is functional before anything has been typed.
+    The pin marks the variable held fixed. Exactly one is pinned at a time -
+    the relation has one equation, so a consistent state needs exactly one
+    variable taken as given alongside the one being edited.
+    """
+    return html.Div(
+        className="field geovar",
+        children=[
+            html.Div(
+                className="geopin",
+                # The tooltip sits on the wrapper: dcc.Checklist takes no title.
+                title=pin_title,
+                children=[
+                    dcc.Checklist(
+                        options=[{"label": "", "value": "pin"}],
+                        value=["pin"] if fixed else [],
+                        id={"kind": "geo-pin", "var": name},
+                        style={"display": "inline-block"},
+                    ),
+                    html.Label(label),
+                ],
+            ),
+            dcc.Input(
+                id=f"geo-{name}",
+                type="number",
+                value=value,
+                min=minimum,
+                # step="any", never a numeric step: min and step define a
+                # lattice, and a typed value off it is :invalid - which Dash
+                # delivers as null. 63.289 off a 0.1 lattice was null.
+                step="any",
+                debounce=True,
+                disabled=fixed,
+                style={"width": width},
+            ),
+        ],
+    )
+
+
+def _geometry_card(network: NetworkFile, language: Language) -> html.Div:
+    """Return the delay-permittivity-length calculator, seeded from the file.
+
+    One relation, three variables, one pin: the pinned variable is held
+    fixed, and editing either of the other two recomputes the third. The pin
+    starts on the delay, because that is the one the file actually measured.
     """
     if network.n_ports < 2:
         return html.Div()
 
-    settled = state.sync_geometry(
-        network, edited="eps", eps_eff=state.DEFAULT_EPS_EFF, length_mm=None
-    )
-    if settled.delay_s is None:
+    measured = state.path_delay_s(network)
+    if measured is None:
         return html.Div(
             className="card",
             children=[
@@ -849,62 +986,135 @@ def _geometry_card(network: NetworkFile, language: Language) -> html.Div:
             ],
         )
 
+    settled = state.solve_geometry(
+        fixed="delay",
+        edited="eps",
+        delay_ps=measured * 1e12,
+        eps_eff=state.DEFAULT_EPS_EFF,
+        length_mm=None,
+    )
+    pin_title = translate("geometry.pin", language)
+
     return html.Div(
         className="card",
         children=[
             html.H3(translate("geometry.heading", language)),
             html.Div(
                 translate(
-                    "geometry.delay",
+                    "geometry.measured",
                     language,
                     path="S21",
-                    delay=f"{settled.delay_s * 1e12:.1f}",
+                    delay=f"{measured * 1e12:.1f}",
                 ),
-                id="geo-delay",
-                style={"marginBottom": "8px"},
+                id="geo-measured",
+                className="hint",
+                style={"marginBottom": "6px"},
             ),
+            dcc.Store(id="geo-fixed", data="delay"),
             html.Div(
                 className="toolrow",
                 children=[
-                    html.Div(
-                        className="field",
-                        children=[
-                            html.Label(translate("geometry.eps", language)),
-                            dcc.Input(
-                                id="geo-eps",
-                                type="number",
-                                value=settled.eps_eff,
-                                min=1.0,
-                                step=0.05,
-                                debounce=True,
-                                style={"width": "110px"},
-                            ),
-                        ],
+                    _geometry_variable(
+                        "delay",
+                        translate("geometry.delay_field", language),
+                        settled.delay_ps,
+                        fixed=True,
+                        pin_title=pin_title,
+                        minimum=0,
+                        width="120px",
                     ),
-                    html.Div("\u21c4", style={"alignSelf": "flex-end", "padding": "6px 2px"}),
-                    html.Div(
-                        className="field",
-                        children=[
-                            html.Label(translate("geometry.length", language)),
-                            dcc.Input(
-                                id="geo-length",
-                                type="number",
-                                value=settled.length_mm,
-                                min=0,
-                                step=0.01,
-                                debounce=True,
-                                style={"width": "130px"},
-                            ),
-                        ],
+                    _geometry_variable(
+                        "eps",
+                        translate("geometry.eps", language),
+                        settled.eps_eff,
+                        fixed=False,
+                        pin_title=pin_title,
+                        minimum=1.0,
+                        width="110px",
+                    ),
+                    _geometry_variable(
+                        "length",
+                        translate("geometry.length", language),
+                        settled.length_mm,
+                        fixed=False,
+                        pin_title=pin_title,
+                        minimum=0,
+                        width="130px",
                     ),
                     html.Div(
                         translate("geometry.relation", language),
                         className="hint",
-                        style={"flex": "1", "minWidth": "240px"},
+                        style={"flex": "1", "minWidth": "220px"},
                     ),
                 ],
             ),
+            html.Div(
+                ["\u2113 = c \u00b7 \u03c4", html.Sub("g"), " / \u221a\u03b5", html.Sub("eff")],
+                className="formula",
+            ),
             html.Div(translate("geometry.assumption", language), className="hint"),
+        ],
+    )
+
+
+def _comparison_geometry(networks: list[NetworkFile], language: Language) -> Any:
+    """Return one compact geometry line per file being compared.
+
+    Folded away so it costs no space until wanted; each row is the same
+    calculator with the delay pinned to that file's own measurement -
+    the per-file delays are the whole point of comparing geometries.
+    """
+    rows: list[Any] = []
+    for network in networks:
+        measured = state.path_delay_s(network)
+        if measured is None:
+            continue
+        settled = state.solve_geometry(
+            fixed="delay",
+            edited="eps",
+            delay_ps=measured * 1e12,
+            eps_eff=state.DEFAULT_EPS_EFF,
+            length_mm=None,
+        )
+        rows.append(
+            html.Div(
+                className="georow",
+                children=[
+                    html.Span(network.label, className="name", title=network.label),
+                    html.Span(f"\u03c4g {measured * 1e12:.1f} ps", className="meta"),
+                    html.Span("\u03b5eff", className="meta"),
+                    dcc.Input(
+                        id={"kind": "cmpgeo-eps", "label": network.label},
+                        type="number",
+                        value=settled.eps_eff,
+                        min=1.0,
+                        step="any",
+                        debounce=True,
+                        style={"width": "86px"},
+                    ),
+                    html.Span("\u21c4", className="meta"),
+                    html.Span("mm", className="meta"),
+                    dcc.Input(
+                        id={"kind": "cmpgeo-len", "label": network.label},
+                        type="number",
+                        value=settled.length_mm,
+                        min=0,
+                        step="any",
+                        debounce=True,
+                        style={"width": "100px"},
+                    ),
+                ],
+            )
+        )
+
+    if not rows:
+        return html.Div()
+
+    return html.Details(
+        className="help",
+        children=[
+            html.Summary(translate("geometry.heading", language)),
+            html.Div(className="inner", children=rows),
         ],
     )
 
@@ -1190,6 +1400,7 @@ def _register_comparison(app: dash.Dash) -> None:
         blocks.append(
             views.comparison_download_row([item.reference.name for item in comparisons], code)
         )
+        blocks.append(_comparison_geometry(picked, code))
         return blocks
 
     @app.callback(

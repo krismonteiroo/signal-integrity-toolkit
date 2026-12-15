@@ -173,20 +173,22 @@ _TEXT: dict[str, dict[Language, str]] = {
     "control.points": {"en": "{label} — {points} points", "pt": "{label} — {points} pontos"},
     # ----------------------------------------------------------- geometry
     "geometry.heading": {"en": "Geometry", "pt": "Geometria"},
-    "geometry.delay": {
-        "en": "Group delay on {path}: {delay} ps",
-        "pt": "Group delay em {path}: {delay} ps",
+    "geometry.measured": {
+        "en": "Measured on {path}: {delay} ps",
+        "pt": "Medido em {path}: {delay} ps",
+    },
+    "geometry.delay_field": {"en": "Group delay (ps)", "pt": "Group delay (ps)"},
+    "geometry.pin": {
+        "en": "Hold this variable fixed. One relation binds the three, so one is "
+        "pinned and editing either other recomputes the third.",
+        "pt": "Mantenha esta variável fixa. Uma relação liga as três, então uma fica "
+        "fixa e editar qualquer outra recalcula a terceira.",
     },
     "geometry.eps": {"en": "Effective permittivity", "pt": "Permissividade efetiva"},
     "geometry.length": {"en": "Length (mm)", "pt": "Comprimento (mm)"},
     "geometry.relation": {
-        "en": "length = c · delay / √εeff. Edit either side and the other follows: "
-        "set the permittivity to read off the length, or set the length you know "
-        "to read off the permittivity the board actually achieved.",
-        "pt": "comprimento = c · atraso / √εeff. Edite qualquer um dos lados e o "
-        "outro acompanha: defina a permissividade para ler o comprimento, ou o "
-        "comprimento que você conhece para ler a permissividade que a placa "
-        "realmente alcançou.",
+        "en": "Pin one variable (the check), edit another, and the third follows.",
+        "pt": "Fixe uma variável (o check), edite outra, e a terceira acompanha.",
     },
     "geometry.assumption": {
         "en": "Assumes a uniform line; any launch or connector delay is counted as "

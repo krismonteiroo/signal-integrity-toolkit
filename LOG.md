@@ -720,3 +720,55 @@ synthetic 50→75→50 Ω staircase dataset with closed-form plateau checks, a
 scikit-rf cross-check, and a built-in consistency test - TDR must find the
 same round-trip time `ripple_period_hz` already infers from the frequency
 domain. Three open questions for Kris are at the end of the plan.
+
+---
+
+## 2026-12-15 (close) — the geometry gets pins; TDR plan v0.2
+
+**Status.** 1340 tests pass, ruff and `mypy --strict` clean. Nothing pushed.
+
+### The geometry calculator, generalized
+
+Kris asked for the delay to be editable too. One relation binds three
+variables, so the card gained a **pin**: a check beside each variable marks
+the one held fixed (its field is disabled), and editing either free variable
+recomputes the third. The pin starts on the delay - the one the file actually
+measured, which stays visible as "Measured on S21: 63.3 ps" above the fields.
+The relation is set at the foot of the card: ℓ = c·τg/√εeff.
+
+`state.solve_geometry(fixed, edited, ...)` replaces the two-way
+`sync_geometry`: pure, all three pin positions tested closed-form (pin the
+length, type 100 ps, εeff = (c·t/ℓ)² = 8.988 exactly), round trips for every
+pin, and garbage falling back rather than raising.
+
+### Geometry in Compare
+
+A folded **Geometry** panel in each comparison: one line per compared file -
+label, its own measured τg, then εeff ⇄ mm as a per-file two-way calculator
+pinned to that file's delay. Takes no space until opened; MATCH-pattern
+callback, so each row syncs independently.
+
+### A root cause worth remembering: the number-input lattice
+
+Editing the length appeared not to update εeff. The server showed the
+callback firing with `length=None`: **an HTML number input's `min` and
+`step` define a lattice, and a typed value off it is `:invalid` - which Dash
+delivers as `null`.** "10" off a 0.01 lattice anchored at min 0.001 was
+invalid; so would 63.289 on a 0.1 lattice, or π on a 0.05 one. Every numeric
+field a user types arbitrary decimals into now uses `step="any"`. (Also
+found: `dcc.Checklist` takes no `title`; the pin tooltip sits on its
+wrapper.)
+
+### TDR plan v0.2
+
+Kris directed a fully customizable mode, so the plan was revised rather than
+the code started: selectable window families (rectangular/Hann/Hamming/
+Blackman/Kaiser-β, one `window()` surface, the active window always named on
+the chart) and **connector de-embedding by time gating** moved into scope -
+two markers select the gate, raw and gated drawn together because a gate is
+an edit of the data, soft gate edges because a hard gate rings. Verification
+gains step 4: a connector-like discontinuity added to the staircase
+generator, gated out, plateaus must recover; plus the negative control
+(gating nothing changes nothing). Two of the three open questions are
+thereby answered; the remaining ones are CLI timing and whether draggable
+markers can wait for v2 if they lag.

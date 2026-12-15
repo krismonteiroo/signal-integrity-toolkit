@@ -740,60 +740,114 @@ def test_the_browser_and_the_command_line_write_the_same_file(tmp_path: Path) ->
 def test_the_calculator_starts_settled_from_the_file() -> None:
     """Functional before anything is typed: delay read, length computed."""
     network = load_network(LOSSY)
+    measured = state.path_delay_s(network)
+    assert measured == pytest.approx(63.3e-12, rel=0.01)
 
-    settled = state.sync_geometry(
-        network, edited="eps", eps_eff=state.DEFAULT_EPS_EFF, length_mm=None
+    settled = state.solve_geometry(
+        fixed="delay",
+        edited="eps",
+        delay_ps=measured * 1e12,
+        eps_eff=state.DEFAULT_EPS_EFF,
+        length_mm=None,
     )
 
-    assert settled.delay_s == pytest.approx(63.3e-12, rel=0.01)
     assert settled.eps_eff == state.DEFAULT_EPS_EFF
     assert settled.length_mm == pytest.approx(9.49, rel=0.01), "c*63.3ps/sqrt(4)"
 
 
-def test_editing_the_permittivity_recomputes_the_length() -> None:
-    """One direction of the two-way street: the 10 mm line at its true eps."""
-    network = load_network(LOSSY)
-
-    settled = state.sync_geometry(network, edited="eps", eps_eff=3.6, length_mm=5.0)
+def test_pin_delay_edit_eps_gives_the_length() -> None:
+    """The 10 mm line at its true permittivity reads back as 10 mm."""
+    settled = state.solve_geometry(
+        fixed="delay", edited="eps", delay_ps=63.289, eps_eff=3.6, length_mm=5.0
+    )
 
     assert settled.length_mm == pytest.approx(10.0, rel=0.01)
     assert settled.eps_eff == 3.6
 
 
-def test_editing_the_length_recomputes_the_permittivity() -> None:
-    """The other direction: the known 10 mm gives the eps the board achieved."""
-    network = load_network(LOSSY)
-
-    settled = state.sync_geometry(network, edited="length", eps_eff=4.0, length_mm=10.0)
+def test_pin_delay_edit_length_gives_the_permittivity() -> None:
+    """The known 10 mm gives back the eps the board achieved."""
+    settled = state.solve_geometry(
+        fixed="delay", edited="length", delay_ps=63.289, eps_eff=4.0, length_mm=10.0
+    )
 
     assert settled.eps_eff == pytest.approx(3.6, rel=0.02)
     assert settled.length_mm == 10.0
 
 
-def test_the_two_directions_round_trip() -> None:
-    """Editing one side and then the other must come back to where it began."""
-    network = load_network(MISMATCHED)
+def test_pin_length_edit_delay_gives_the_permittivity() -> None:
+    """The delay became editable; pinning the length makes eps the result.
 
-    one = state.sync_geometry(network, edited="eps", eps_eff=3.2, length_mm=None)
-    back = state.sync_geometry(network, edited="length", eps_eff=1.0, length_mm=one.length_mm)
+    100 ps over 10 mm is (c*t/l)^2 = 8.988, the closed form.
+    """
+    settled = state.solve_geometry(
+        fixed="length", edited="delay", delay_ps=100.0, eps_eff=4.0, length_mm=10.0
+    )
 
-    assert back.eps_eff == pytest.approx(3.2, rel=0.01)
+    assert settled.eps_eff == pytest.approx(8.988, rel=0.001)
+    assert settled.delay_ps == 100.0
+    assert settled.length_mm == 10.0
+
+
+def test_pin_eps_edit_length_gives_the_delay() -> None:
+    """The relation read the third way: delay = length * sqrt(eps) / c."""
+    settled = state.solve_geometry(
+        fixed="eps", edited="length", delay_ps=63.0, eps_eff=3.6, length_mm=20.0
+    )
+
+    assert settled.delay_ps == pytest.approx(126.58, rel=0.001)
+    assert settled.eps_eff == 3.6
+
+
+def test_every_pin_and_edit_round_trips() -> None:
+    """Whatever is pinned, editing one side and then the other returns home."""
+    for fixed, first, second in (
+        ("delay", "eps", "length"),
+        ("eps", "delay", "length"),
+        ("length", "delay", "eps"),
+    ):
+        one = state.solve_geometry(
+            fixed=fixed, edited=first, delay_ps=80.0, eps_eff=3.0, length_mm=12.0
+        )
+        back = state.solve_geometry(
+            fixed=fixed,
+            edited=second,
+            delay_ps=one.delay_ps,
+            eps_eff=one.eps_eff,
+            length_mm=one.length_mm,
+        )
+        # The fields are rounded to three decimals for display, so the round
+        # trip is exact to that rounding, not to the bit.
+        assert back.delay_ps == pytest.approx(one.delay_ps, abs=0.01), f"pin {fixed}"
+        assert back.eps_eff == pytest.approx(one.eps_eff, abs=0.01), f"pin {fixed}"
+        assert back.length_mm == pytest.approx(one.length_mm, abs=0.01), f"pin {fixed}"
 
 
 def test_half_typed_nonsense_falls_back_rather_than_raising() -> None:
     """The sync runs on every keystroke; a cleared field is normal, not an error."""
-    network = load_network(LOSSY)
-
     for eps, length in ((None, None), (0.3, None), (None, 0.0), (4.0, -5.0)):
-        settled = state.sync_geometry(network, edited="length", eps_eff=eps, length_mm=length)
+        settled = state.solve_geometry(
+            fixed="delay",
+            edited="length",
+            delay_ps=None,
+            eps_eff=eps,
+            length_mm=length,
+            fallback_delay_ps=63.3,
+        )
         assert settled.eps_eff >= 1.0
         assert settled.length_mm > 0
+        assert settled.delay_ps == pytest.approx(63.3)
+
+
+def test_an_unknown_pin_falls_back_to_the_measured_delay() -> None:
+    """A corrupted store must degrade into the default, not into an error."""
+    settled = state.solve_geometry(
+        fixed="nonsense", edited="eps", delay_ps=63.3, eps_eff=4.0, length_mm=None
+    )
+
+    assert settled.length_mm > 0
 
 
 def test_a_path_without_usable_delay_offers_no_geometry() -> None:
-    """A resonator's "delay" is an artefact of its nulls, not a propagation."""
-    network = load_network(DATA_DIR / "termination_60ohm.s1p")
-
-    settled = state.sync_geometry(network, edited="eps", eps_eff=4.0, length_mm=None)
-
-    assert settled.delay_s is None
+    """A one-port has no transmission to have a delay."""
+    assert state.path_delay_s(load_network(DATA_DIR / "termination_60ohm.s1p")) is None

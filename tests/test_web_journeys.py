@@ -558,18 +558,16 @@ def test_interpolating_files_on_different_axes_resamples_them(page: Page) -> Non
 
 
 def test_the_calculator_arrives_already_showing_a_length(page: Page) -> None:
-    """Reported as not functional: it waited for input instead of leading.
-
-    The card now opens settled - the file's mean delay on display, the
-    default permittivity applied, the implied length already in its field.
-    """
+    """Functional before anything is typed: delay measured, length computed."""
     open_sample(page, "line_lossy_10mm")
     page.wait_for_selector("#geo-length", timeout=30_000)
 
-    assert "63.3 ps" in page.locator("#geo-delay").inner_text()
+    assert "63.3 ps" in page.locator("#geo-measured").inner_text()
     assert float(page.locator("#geo-eps").input_value()) == 4.0
     length = float(page.locator("#geo-length").input_value())
     assert 9.3 < length < 9.7, f"c*63.3ps/sqrt(4) is ~9.49 mm, got {length}"
+    # The pin starts on the delay, which is therefore not editable.
+    assert page.locator("#geo-delay").is_disabled()
 
 
 def test_editing_the_permittivity_updates_the_length(page: Page) -> None:
@@ -585,7 +583,6 @@ def test_editing_the_permittivity_updates_the_length(page: Page) -> None:
 
 
 def test_editing_the_length_updates_the_permittivity(page: Page) -> None:
-    """The other direction of the two-way street."""
     open_sample(page, "line_lossy_10mm")
     page.wait_for_selector("#geo-length", timeout=30_000)
 
@@ -595,4 +592,65 @@ def test_editing_the_length_updates_the_permittivity(page: Page) -> None:
 
     eps = float(page.locator("#geo-eps").input_value())
     assert 3.5 < eps < 3.7, f"10 mm of 63.3 ps is eps 3.6, got {eps}"
+    assert errors_on(page) == []
+
+
+def test_pinning_the_length_makes_the_delay_editable(page: Page) -> None:
+    """Asked for: the delay as a variable too, with a pin choosing the fixed one.
+
+    Pin the length, edit the delay, and the permittivity becomes the answer:
+    100 ps over 9.489 mm is (c*t/l)^2 = 9.98.
+    """
+    open_sample(page, "line_lossy_10mm")
+    page.wait_for_selector("#geo-delay", timeout=30_000)
+    assert page.locator("#geo-delay").is_disabled()
+
+    page.locator(".geopin", has_text="Length").locator("input").check()
+    page.wait_for_timeout(1500)
+
+    assert not page.locator("#geo-delay").is_disabled(), "unpinned delay must be editable"
+    assert page.locator("#geo-length").is_disabled(), "the pinned length must not be"
+
+    page.fill("#geo-delay", "100")
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(2500)
+
+    eps = float(page.locator("#geo-eps").input_value())
+    assert 9.8 < eps < 10.2, f"100 ps over 9.489 mm is eps ~9.98, got {eps}"
+    assert errors_on(page) == []
+
+
+def test_the_formula_is_on_the_card(page: Page) -> None:
+    """Asked for: the mathematical relation shown at the end."""
+    open_sample(page, "line_lossy_10mm")
+    page.wait_for_selector(".formula", timeout=30_000)
+
+    shown = page.locator(".formula").inner_text()
+    for token in ("ℓ", "c", "τ", "√ε"):
+        assert token in shown, f"{token!r} missing from {shown!r}"
+
+
+def test_each_compared_file_gets_its_own_geometry_line(page: Page) -> None:
+    """Asked for: the geometry in Compare too, one line per file, folded away."""
+    open_sample(page, "line_lossy_10mm")
+    open_sample(page, SAMPLE_A)
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
+    page.wait_for_selector("#cmp-body .js-plotly-plot", timeout=30_000)
+
+    panel = page.locator("#cmp-body details.help", has_text="Geometry")
+    panel.locator("summary").click()
+    page.wait_for_timeout(800)
+
+    rows = page.locator("#cmp-body .georow")
+    assert rows.count() == 2, "one line per compared file"
+    assert "63.3 ps" in rows.filter(has_text="line_lossy_10mm").inner_text()
+
+    # Each row is its own two-way calculator, pinned to its own delay.
+    row = rows.filter(has_text="line_lossy_10mm")
+    row.locator("input").first.fill("3.6")
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(2500)
+
+    length = float(row.locator("input").nth(1).input_value())
+    assert 9.9 < length < 10.1, f"this file's 10 mm, got {length}"
     assert errors_on(page) == []

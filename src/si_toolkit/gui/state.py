@@ -386,22 +386,14 @@ def interpret_network(
 
 
 @dataclass(frozen=True)
-class GeometrySync:
-    """One settled state of the delay-length-permittivity triangle.
+class GeometryValues:
+    """One settled state of the delay-permittivity-length triangle.
 
-    Parameters
-    ----------
-    delay_s
-        The mean group delay the whole thing rests on, or ``None`` when the
-        path has no usable delay - a one-port, or a resonant structure whose
-        "delay" is an artefact of its nulls.
-    eps_eff
-        The effective permittivity, after the edit was applied.
-    length_mm
-        The physical length, after the edit was applied.
+    The three are bound by one relation, length = c * delay / sqrt(eps), so
+    only two are ever independent; this holds a triple that satisfies it.
     """
 
-    delay_s: float | None
+    delay_ps: float
     eps_eff: float
     length_mm: float
 
@@ -410,46 +402,74 @@ class GeometrySync:
 #: territory, and visibly a guess rather than a measurement.
 DEFAULT_EPS_EFF = 4.0
 
+#: The variables of the geometry relation, in the order the card shows them.
+GEOMETRY_VARIABLES = ("delay", "eps", "length")
 
-def sync_geometry(
-    network: NetworkFile,
-    *,
-    edited: str,
-    eps_eff: float | None,
-    length_mm: float | None,
-    output: int = 2,
-    input_port: int = 1,
-) -> GeometrySync:
-    """Settle the delay-length-permittivity triangle after one edit.
 
-    The delay is measured from the file and is not editable; the other two
-    are the same number seen from two sides, so editing either recomputes the
-    other. ``edited`` names the side the user touched: ``"length"`` makes the
-    permittivity the result, anything else makes the length the result.
+def path_delay_s(network: NetworkFile, output: int = 2, input_port: int = 1) -> float | None:
+    """Return the mean group delay of one path, or ``None`` if unusable.
 
-    Nonsense input falls back rather than raising: this runs on every
-    keystroke of a number field, and half-typed values are the normal case,
-    not the error case.
+    ``None`` covers both a one-port (no transmission to have a delay) and a
+    path whose "delay" is an artefact of its nulls rather than a propagation.
     """
-    delay: float | None
     try:
         delay = group_delay(network, output, input_port, strict=False).mean_s
     except SIToolkitError:
-        delay = None
-    if delay is not None and delay <= 0:
-        delay = None
+        return None
+    return delay if delay > 0 else None
 
-    eps = float(eps_eff) if eps_eff is not None and eps_eff >= 1.0 else DEFAULT_EPS_EFF
+
+def solve_geometry(
+    *,
+    fixed: str,
+    edited: str | None,
+    delay_ps: float | None,
+    eps_eff: float | None,
+    length_mm: float | None,
+    fallback_delay_ps: float | None = None,
+) -> GeometryValues:
+    """Settle the triangle after one edit, holding one variable fixed.
+
+    One relation binds three variables, so a consistent state needs one of
+    them pinned: the pinned one and the edited one are taken as given, and
+    the remaining one is recomputed. ``edited`` of ``None`` means "nothing
+    was typed, re-settle" - after a change of file, for instance - in which
+    case the conventional free variable is treated as the given one.
+
+    Nonsense input falls back rather than raising: this runs on every
+    keystroke of a number field, and a half-typed value is the normal case.
+    """
+    if fixed not in GEOMETRY_VARIABLES:
+        fixed = "delay"
+    if edited not in GEOMETRY_VARIABLES or edited == fixed:
+        edited = "eps" if fixed != "eps" else "delay"
+
+    # Sanitize: a cleared or impossible field counts as absent.
+    delay = float(delay_ps) if delay_ps is not None and delay_ps > 0 else None
+    eps = float(eps_eff) if eps_eff is not None and eps_eff >= 1.0 else None
+    length = float(length_mm) if length_mm is not None and length_mm > 0 else None
 
     if delay is None:
-        return GeometrySync(delay_s=None, eps_eff=eps, length_mm=0.0)
+        delay = fallback_delay_ps if fallback_delay_ps and fallback_delay_ps > 0 else 100.0
+    if eps is None:
+        eps = DEFAULT_EPS_EFF
 
-    if edited == "length" and length_mm is not None and length_mm > 0:
-        found = effective_permittivity(delay, float(length_mm) / 1e3)
-        return GeometrySync(delay_s=delay, eps_eff=round(found, 3), length_mm=float(length_mm))
+    unknown = next(name for name in GEOMETRY_VARIABLES if name not in (fixed, edited))
 
-    implied = physical_length_m(delay, eps) * 1e3
-    return GeometrySync(delay_s=delay, eps_eff=eps, length_mm=round(implied, 3))
+    if unknown == "length" or length is None:
+        # Either length is the one to find, or it is needed but absent -
+        # in both cases deriving it from delay and eps is the sound move.
+        length = physical_length_m(delay * 1e-12, eps) * 1e3
+
+    if unknown == "eps":
+        eps = effective_permittivity(delay * 1e-12, length / 1e3)
+    elif unknown == "delay":
+        # delay = length * sqrt(eps) / c, the relation read the third way.
+        delay = (length / 1e3) * eps**0.5 / 299_792_458.0 * 1e12
+
+    return GeometryValues(
+        delay_ps=round(delay, 3), eps_eff=round(eps, 3), length_mm=round(length, 3)
+    )
 
 
 def interpret_comparison(

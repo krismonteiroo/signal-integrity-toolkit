@@ -684,3 +684,52 @@ details.help .inner a {
   background: #e3e9ef;
   color: var(--ink);
 }
+
+/* The relation the geometry card solves, set like an equation. */
+.formula {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-size: 15px;
+  color: var(--ink-soft);
+  padding: 6px 2px 2px;
+}
+
+/* The pin beside each geometry variable. */
+.geopin {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.geopin label {
+  margin-bottom: 0 !important;
+}
+
+.geopin input {
+  margin: 0 0 3px;
+  accent-color: var(--accent);
+}
+
+/* One compared file's geometry, on a single line. */
+.georow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12.5px;
+}
+
+.georow .name {
+  font-weight: 600;
+  min-width: 150px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.georow .meta {
+  color: var(--ink-faint);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
