@@ -1,0 +1,339 @@
+"""Whole sessions, driven through a real browser.
+
+Everything that can be checked without rendering a page is checked in
+``test_web``, which runs in under a second. What is left here is the part
+that genuinely needs a browser: that the callbacks are wired to the controls
+they claim, that clicking a thing changes what is on screen, and that the
+page reports no JavaScript error while doing it.
+
+That last one matters more than it sounds. A Dash callback wired to a
+control that does not exist fails in the browser and nowhere else - the
+server is perfectly happy - so a console check is the only thing that sees
+it. The page had two of those, from controls drawn by a callback rather than
+present in the layout, and nothing failed until somebody looked.
+
+Marked ``browser``; skipped when Playwright or Chrome is absent::
+
+    pytest -m "not browser"
+"""
+
+from __future__ import annotations
+
+import socket
+import threading
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+pytest.importorskip("dash", reason="needs the optional [gui] extra")
+sync_playwright = pytest.importorskip(
+    "playwright.sync_api", reason="needs playwright for the browser journeys"
+).sync_playwright
+
+from si_toolkit.gui import registry
+from si_toolkit.gui.app import build_app
+
+if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
+    from playwright.sync_api import Page
+
+pytestmark = [pytest.mark.gui, pytest.mark.browser]
+
+SAMPLE_A = "line_mismatched_50mm"
+SAMPLE_B = "line_lossy_10mm"
+
+
+def free_port() -> int:
+    """Return a port nothing is listening on."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+@pytest.fixture(scope="module")
+def server() -> Iterator[str]:
+    """Serve the app on a thread for the duration of the module."""
+    port = free_port()
+    app = build_app()
+    thread = threading.Thread(
+        target=lambda: app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False),
+        daemon=True,
+    )
+    thread.start()
+
+    import time
+    import urllib.error
+    import urllib.request
+
+    for _ in range(100):
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}", timeout=1)
+            break
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            time.sleep(0.1)
+    else:  # pragma: no cover - only on a machine that cannot bind a socket
+        pytest.skip("the app did not start")
+
+    yield f"http://127.0.0.1:{port}"
+
+
+@pytest.fixture
+def page(server: str) -> Iterator[Page]:
+    """Return a page with the app open and its console being recorded."""
+    registry.clear()
+    with sync_playwright() as play:
+        try:
+            browser = play.chromium.launch(channel="chrome", headless=True)
+        except Exception as problem:  # pragma: no cover - no browser installed
+            pytest.skip(f"no browser available: {problem}")
+
+        view = browser.new_page(viewport={"width": 1500, "height": 1000})
+        problems: list[str] = []
+        view.on("console", lambda m: problems.append(m.text) if m.type == "error" else None)
+        view.on("pageerror", lambda e: problems.append(str(e)))
+        view.console_errors = problems  # type: ignore[attr-defined]
+
+        view.goto(server, wait_until="networkidle", timeout=60_000)
+        view.wait_for_selector(".topbar", timeout=30_000)
+        view.wait_for_timeout(800)
+        yield view
+        browser.close()
+
+
+def open_sample(page: Page, name: str) -> None:
+    """Open one example dataset through the Help panel, as a user would."""
+    if page.locator("details.help").get_attribute("open") is None:
+        page.click("details.help > summary")
+        page.wait_for_timeout(400)
+    page.locator("#samples label", has_text=name).locator("input").check()
+    # Wait on the file appearing rather than on a timer, so one selection
+    # cannot race the next.
+    page.wait_for_selector(f"#file-list >> text={name}", timeout=30_000)
+    page.wait_for_timeout(600)
+
+
+def errors_on(page: Any) -> list[str]:
+    """Return the JavaScript errors the page has logged."""
+    return list(dict.fromkeys(page.console_errors))
+
+
+# ------------------------------------------------------------- the empty page
+
+
+def test_the_page_opens_without_a_javascript_error(page: Page) -> None:
+    """The check that would have caught the callbacks wired to nothing."""
+    assert page.locator(".topbar").is_visible()
+    assert errors_on(page) == []
+
+
+def test_the_corner_carries_refresh_and_two_flags(page: Page) -> None:
+    """Asked for: these in the top corner. The page owns that corner now."""
+    assert page.locator("#refresh").is_visible()
+    for code in ("en", "pt"):
+        assert page.locator(f"#lang-{code} img").is_visible(), f"{code} flag is not an image"
+
+    box = page.locator("#lang-pt").bounding_box()
+    assert box is not None
+    assert box["y"] < 50, "the flags should be in the top bar, not below it"
+
+
+def test_nothing_is_loaded_to_begin_with(page: Page) -> None:
+    assert "No file loaded" in page.locator("#file-list").inner_text()
+
+
+# -------------------------------------------------------------- opening files
+
+
+def test_opening_a_file_fills_the_list_and_the_page(page: Page) -> None:
+    open_sample(page, SAMPLE_A)
+
+    assert SAMPLE_A in page.locator("#file-list").inner_text()
+    assert "2 ports" in page.locator("#file-list").inner_text()
+    page.wait_for_selector(".js-plotly-plot", timeout=30_000)
+    assert errors_on(page) == []
+
+
+def test_the_file_list_shows_each_file_once(page: Page) -> None:
+    """The complaint: a loaded file appeared under two different headings."""
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+
+    assert page.locator("#file-list .filerow").count() == 2
+    assert page.locator(f"#file-list >> text={SAMPLE_A}").count() == 1
+
+
+def test_a_file_can_be_closed_from_its_own_row(page: Page) -> None:
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+
+    page.locator("#file-list .filerow").first.locator(".xbtn").click()
+    page.wait_for_timeout(1500)
+
+    assert page.locator("#file-list .filerow").count() == 1
+    assert SAMPLE_A not in page.locator("#file-list").inner_text()
+
+
+def test_the_close_control_is_the_size_of_a_close_control(page: Page) -> None:
+    """It used to render as an empty box the size of a form field."""
+    open_sample(page, SAMPLE_A)
+
+    box = page.locator("#file-list .xbtn").first.bounding_box()
+
+    assert box is not None
+    assert box["width"] <= 26, f"the close button is {box['width']}px wide"
+    assert box["height"] <= 26
+
+
+def test_the_way_in_is_always_on_screen(page: Page) -> None:
+    """Asked for: loading a file must never be buried."""
+    assert page.locator("#upload").is_visible()
+    open_sample(page, SAMPLE_A)
+    assert page.locator("#upload").is_visible()
+
+
+# ------------------------------------------------------------- the analysis
+
+
+def test_the_band_slider_starts_on_the_file_s_own_sweep(page: Page) -> None:
+    """A slider born at 0-1 silently narrowed the analysis to 0.05-1 GHz.
+
+    The worst cases underneath are computed inside the band, so this was a
+    wrong number on the screen rather than a cosmetic fault.
+    """
+    open_sample(page, SAMPLE_A)
+    page.wait_for_selector("table.grid", timeout=30_000)
+
+    sweep = page.locator("table.grid tr", has_text="Sweep").inner_text()
+
+    assert "400 points" in sweep
+    assert "20 GHz" in sweep
+
+
+def test_the_parameters_are_offered_on_one_line(page: Page) -> None:
+    """They were split across two captioned blocks and read as four groups."""
+    open_sample(page, SAMPLE_A)
+    page.wait_for_selector(".params", timeout=30_000)
+
+    boxes = page.locator(".params > label")
+    assert boxes.count() >= 4
+
+    tops = {round(boxes.nth(index).bounding_box()["y"]) for index in range(4)}  # type: ignore[index]
+    assert len(tops) == 1, "S11 S22 S21 S12 should share one row"
+
+
+def test_ticking_a_parameter_redraws_the_chart(page: Page) -> None:
+    open_sample(page, SAMPLE_A)
+    page.wait_for_selector(".js-plotly-plot", timeout=30_000)
+    before = page.locator(".js-plotly-plot .traces, .js-plotly-plot .scatterlayer .trace").count()
+
+    page.locator(".params label", has_text="S12").locator("input").check()
+    page.wait_for_timeout(2000)
+
+    after = page.locator(".js-plotly-plot .scatterlayer .trace").count()
+    assert after != before or after >= 3
+    assert errors_on(page) == []
+
+
+def test_every_chart_kind_draws(page: Page) -> None:
+    open_sample(page, SAMPLE_A)
+    page.wait_for_selector(".js-plotly-plot", timeout=30_000)
+
+    for kind in ("Phase", "Group delay", "Magnitude"):
+        page.get_by_text(kind, exact=True).first.click()
+        page.wait_for_timeout(1800)
+        assert page.locator(".js-plotly-plot").count() >= 1, f"{kind} drew nothing"
+    assert errors_on(page) == []
+
+
+# -------------------------------------------------------- the comparison tabs
+
+
+def test_comparisons_are_tabs_with_a_plus_and_a_close(page: Page) -> None:
+    """Asked for: like a browser. A + beside the tabs, an x on each tab."""
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+    page.get_by_text("Compare", exact=True).first.click()
+    page.wait_for_selector(".cmpstrip", timeout=30_000)
+
+    assert page.locator(".cmptab").count() == 1
+    assert page.locator("#cmp-add").is_visible()
+    # The only comparison has no close control: closing it would empty the tab.
+    assert page.locator(".cmptab .close").count() == 0
+
+    page.click("#cmp-add")
+    page.wait_for_timeout(2000)
+
+    assert page.locator(".cmptab").count() == 2
+    assert page.locator(".cmptab .close").count() == 2
+
+
+def test_a_new_comparison_is_the_one_you_land_on(page: Page) -> None:
+    """Streamlit always reopened a rebuilt strip on its first tab."""
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+    page.get_by_text("Compare", exact=True).first.click()
+    page.wait_for_selector(".cmpstrip", timeout=30_000)
+
+    page.click("#cmp-add")
+    page.wait_for_timeout(2000)
+
+    assert "2" in page.locator(".cmptab.on").inner_text()
+
+
+def test_a_comparison_can_be_closed_from_its_tab(page: Page) -> None:
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+    page.get_by_text("Compare", exact=True).first.click()
+    page.wait_for_selector(".cmpstrip", timeout=30_000)
+    page.click("#cmp-add")
+    page.wait_for_timeout(2000)
+
+    page.locator(".cmptab").nth(1).locator(".close").click()
+    page.wait_for_timeout(2000)
+
+    assert page.locator(".cmptab").count() == 1
+    assert errors_on(page) == []
+
+
+def test_comparing_draws_an_overlay_and_a_difference(page: Page) -> None:
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+    page.get_by_text("Compare", exact=True).first.click()
+    page.wait_for_selector("#cmp-body .js-plotly-plot", timeout=30_000)
+    page.wait_for_selector("#cmp-body .obs", timeout=30_000)
+
+    text = page.locator("#cmp-body").inner_text()
+
+    assert "Difference" in text or "difference" in text
+    assert errors_on(page) == []
+
+
+# ---------------------------------------------------------------- language
+
+
+def test_the_flag_translates_the_page_and_keeps_the_session(page: Page) -> None:
+    open_sample(page, SAMPLE_A)
+    page.wait_for_selector("table.grid", timeout=30_000)
+
+    page.click("#lang-pt")
+    page.wait_for_timeout(2500)
+
+    assert "Analisar" in page.locator(".dash-tabs").inner_text()
+    # The stylesheet upper-cases table headers, so read this one case-blind.
+    assert "grandeza" in page.locator("table.grid").inner_text().lower()
+    assert SAMPLE_A in page.locator("#file-list").inner_text(), "the session was lost"
+    assert errors_on(page) == []
+
+
+def test_the_engineering_vocabulary_stays_english_in_portuguese(page: Page) -> None:
+    """The deliberate line: terms written in English in practice stay English."""
+    open_sample(page, SAMPLE_A)
+    page.wait_for_selector("table.grid", timeout=30_000)
+    page.click("#lang-pt")
+    page.wait_for_timeout(2500)
+
+    body = page.locator(".main").inner_text().lower()
+
+    assert "return loss" in body
+    assert "group delay" in body
+    assert "s21" in body

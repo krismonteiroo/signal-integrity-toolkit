@@ -376,6 +376,11 @@ def comparison_figure(
         figure.update_yaxes(title_text="Magnitude (dB)", row=1, col=1)
         figure.update_yaxes(title_text="Difference (dB)", row=2, col=1)
         figure.update_xaxes(title_text="Frequency (GHz)", row=2, col=1)
+        # The two panels share one frequency axis, so it is labelled once, at
+        # the bottom. _layout titles the first axis for the single-panel case;
+        # left alone it strands a second "Frequency (GHz)" in the gap between
+        # the overlay and the difference.
+        figure.update_xaxes(title_text=None, row=1, col=1)
         figure.add_hline(y=0.0, line_width=1, line_color="rgba(0,0,0,0.35)", row=2, col=1)
     return figure
 

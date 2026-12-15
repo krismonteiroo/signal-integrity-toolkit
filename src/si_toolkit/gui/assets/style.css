@@ -1,0 +1,656 @@
+/* The toolkit's own stylesheet.
+ *
+ * Dash serves everything in this folder automatically and imposes no theme of
+ * its own, so this is the whole appearance of the page and nothing here is
+ * fighting a framework for control of it. That is the reason the interface
+ * moved off Streamlit: every rule below used to be a guess at an undocumented
+ * class name.
+ *
+ * The look is meant for reading numbers: dense, quiet, high contrast on the
+ * data and low contrast on the furniture around it.
+ */
+
+:root {
+  --ink: #15202b;
+  --ink-soft: #5a6b7c;
+  --ink-faint: #8d9aa8;
+  --line: #dde3ea;
+  --line-soft: #eef2f6;
+  --paper: #ffffff;
+  --panel: #f6f8fa;
+  --accent: #0b5fa5;
+  --accent-soft: #e8f1fa;
+  --warn: #b26a00;
+  --bad: #c02828;
+  --good: #1f7a3f;
+  --radius: 6px;
+  --bar: 46px;
+  --rail: 310px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+#react-entry-point,
+#_dash-app-content {
+  height: 100%;
+}
+
+/* ------------------------------------------------------------- the bar */
+
+.topbar {
+  height: var(--bar);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px;
+  background: var(--ink);
+  color: #fff;
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+
+.topbar .brand {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  font-size: 15px;
+}
+
+.topbar .tagline {
+  color: #9fb0c0;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar .spacer {
+  flex: 1;
+}
+
+.topbar button {
+  font: inherit;
+  font-size: 12.5px;
+  color: #dbe4ec;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius);
+  padding: 5px 11px;
+  cursor: pointer;
+}
+
+.topbar button:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+/* The flags are images, which is the only thing that puts a flag on the
+ * screen on Windows: Segoe UI Emoji ships no flag glyphs and draws the
+ * regional indicator pair as the two letters it is built from, "US" and
+ * "BR". */
+.flagbtn {
+  padding: 3px !important;
+  line-height: 0;
+  background: transparent !important;
+  border-color: transparent !important;
+  opacity: 0.45;
+}
+
+.flagbtn img {
+  width: 26px;
+  height: 17px;
+  display: block;
+  border-radius: 2px;
+}
+
+.flagbtn:hover {
+  opacity: 0.8;
+}
+
+.flagbtn.on {
+  opacity: 1;
+  border-color: rgba(255, 255, 255, 0.75) !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+}
+
+/* ----------------------------------------------------------- the frame */
+
+.frame {
+  display: flex;
+  align-items: stretch;
+  min-height: calc(100% - var(--bar));
+}
+
+.rail {
+  width: var(--rail);
+  min-width: var(--rail);
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+  padding: 14px 14px 28px;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  padding: 14px 18px 40px;
+}
+
+.rail h2 {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  margin: 18px 0 8px;
+}
+
+.rail h2:first-child {
+  margin-top: 0;
+}
+
+/* ------------------------------------------------------ the file list */
+
+.dropzone {
+  border: 1px dashed #b9c6d3;
+  border-radius: var(--radius);
+  background: var(--paper);
+  padding: 12px 10px;
+  text-align: center;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.dropzone:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.filerow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 6px;
+  border-radius: var(--radius);
+}
+
+.filerow:hover {
+  background: #eaeff4;
+}
+
+.filerow .body {
+  flex: 1;
+  min-width: 0;
+}
+
+.filerow .name {
+  font-weight: 600;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filerow .meta {
+  color: var(--ink-faint);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A close control the size of a close control, not of a form field. */
+.xbtn {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  padding: 0;
+  margin-top: 2px;
+  border: none;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 15px;
+  line-height: 16px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.xbtn:hover {
+  background: #f3d2d2;
+  color: var(--bad);
+}
+
+.empty {
+  color: var(--ink-faint);
+  font-size: 12px;
+  font-style: italic;
+  padding: 2px 6px;
+}
+
+/* -------------------------------------------------------- the controls */
+
+.field {
+  margin-bottom: 12px;
+}
+
+.field > label {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  margin-bottom: 4px;
+}
+
+.hint {
+  color: var(--ink-faint);
+  font-size: 11px;
+  margin-top: 3px;
+}
+
+/* Parameters on one line: a wrapping strip of small toggles, not a grid of
+ * widely spaced cells. S11 S22 S21 S12 read as one group. */
+.params {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.params label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--paper);
+  cursor: pointer;
+  user-select: none;
+}
+
+.params label:hover {
+  border-color: var(--accent);
+}
+
+.params input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.params input:checked + span {
+  font-weight: 650;
+  color: var(--accent);
+}
+
+/* --------------------------------------------------------- the panels */
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.card > h3 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.chartcard {
+  padding: 6px 6px 2px;
+}
+
+.toolrow {
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.toolrow .field {
+  margin-bottom: 0;
+}
+
+/* ---------------------------------------------------------- the tables */
+
+table.grid {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12.5px;
+}
+
+table.grid th {
+  text-align: left;
+  font-size: 10.5px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  border-bottom: 1px solid var(--line);
+  padding: 5px 8px;
+  font-weight: 700;
+}
+
+table.grid td {
+  border-bottom: 1px solid var(--line-soft);
+  padding: 5px 8px;
+  vertical-align: top;
+}
+
+table.grid tr:last-child td {
+  border-bottom: none;
+}
+
+table.grid td.num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* A path is long and is not the point; show it small and let it wrap. */
+table.grid td.path {
+  color: var(--ink-soft);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+/* -------------------------------------------------------- the reading */
+
+.obs {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.obs:last-child {
+  border-bottom: none;
+}
+
+.obs .head {
+  font-size: 12.5px;
+}
+
+.obs .topic {
+  font-weight: 700;
+}
+
+.obs .evidence {
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+
+.obs .basis {
+  color: var(--ink-faint);
+  font-size: 11px;
+  font-style: italic;
+}
+
+.mark-good {
+  color: var(--good);
+}
+
+.mark-watch {
+  color: var(--warn);
+}
+
+.mark-poor {
+  color: var(--bad);
+}
+
+.mark-info {
+  color: var(--ink-faint);
+}
+
+.note {
+  background: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+  padding: 8px 11px;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  font-size: 12.5px;
+  margin-bottom: 12px;
+}
+
+.warnbox {
+  background: #fdf3e3;
+  border-left: 3px solid var(--warn);
+  padding: 8px 11px;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  font-size: 12.5px;
+  margin-bottom: 12px;
+}
+
+.errbox {
+  background: #fcecec;
+  border-left: 3px solid var(--bad);
+  padding: 8px 11px;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  font-size: 12.5px;
+  margin-bottom: 10px;
+}
+
+/* ------------------------------------------------------------- buttons */
+
+button.plain,
+a.plain {
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 5px 11px;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}
+
+button.plain:hover,
+a.plain:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.downloads {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ---------------------------------------------------------- Dash tabs */
+
+.dash-tabs .tab {
+  font-size: 13px !important;
+  padding: 7px 16px !important;
+  border: none !important;
+  border-bottom: 2px solid transparent !important;
+  background: transparent !important;
+  color: var(--ink-soft) !important;
+}
+
+.dash-tabs .tab--selected {
+  border-bottom: 2px solid var(--accent) !important;
+  color: var(--accent) !important;
+  font-weight: 650;
+  background: transparent !important;
+}
+
+.dash-tabs {
+  border-bottom: 1px solid var(--line) !important;
+  margin-bottom: 14px;
+}
+
+/* ------------------------------------------- the comparison tab strip */
+
+/* Browser-style: a row of tabs, an x on each, a + at the end. Dash lets the
+ * open tab be set from Python, so adding one focuses it. */
+.cmpstrip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.cmptab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 13px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  margin-bottom: -1px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  cursor: pointer;
+  background: transparent;
+}
+
+.cmptab:hover {
+  background: var(--panel);
+}
+
+.cmptab.on {
+  background: var(--paper);
+  border-color: var(--line);
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.cmptab .label {
+  cursor: pointer;
+}
+
+.cmptab .close {
+  width: 16px;
+  height: 16px;
+  border: none;
+  background: transparent;
+  color: var(--ink-faint);
+  border-radius: 3px;
+  font-size: 13px;
+  line-height: 14px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.cmptab .close:hover {
+  background: #f3d2d2;
+  color: var(--bad);
+}
+
+.cmpadd {
+  border: none;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 17px;
+  line-height: 1;
+  padding: 4px 10px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.cmpadd:hover {
+  background: var(--panel);
+  color: var(--accent);
+}
+
+/* --------------------------------------------------------- Help panel */
+
+details.help {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  padding: 0;
+  margin-top: 18px;
+}
+
+details.help > summary {
+  cursor: pointer;
+  padding: 8px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  list-style: none;
+}
+
+details.help > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.help > summary::before {
+  content: "▸ ";
+  color: var(--ink-faint);
+}
+
+details.help[open] > summary::before {
+  content: "▾ ";
+}
+
+details.help .inner {
+  padding: 0 11px 12px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+details.help .inner a {
+  color: var(--accent);
+}
+
+/* --------------------------------------------------------- Dash bits */
+
+/* Dash 4 renders its own dropdown (dash-dropdown-*), not react-select. */
+.dash-dropdown-trigger,
+.dash-dropdown-option,
+[role="listbox"] {
+  font-size: 12.5px !important;
+}
+
+.rc-slider {
+  margin: 6px 4px 2px !important;
+}
+
+/* Dash stretches its tabs to fill the row, which puts "Compare" at the far
+ * edge of a wide monitor, miles from "Analyze". Tabs should be as wide as
+ * their words and sit together on the left. */
+.dash-tabs,
+.dash-tabs > div {
+  display: flex !important;
+  justify-content: flex-start !important;
+}
+
+.dash-tabs .tab {
+  flex: 0 0 auto !important;
+  width: auto !important;
+}
+
+/* The example datasets: one per line, clickable along their whole width. */
+.samplelist label {
+  display: block;
+  font-size: 12px;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+.samplelist input {
+  margin-right: 2px;
+  accent-color: var(--accent);
+}

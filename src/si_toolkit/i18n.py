@@ -72,6 +72,10 @@ _TEXT: dict[str, dict[Language, str]] = {
         "barra lateral para começar.",
     },
     "app.version": {"en": "version {version}", "pt": "versão {version}"},
+    "app.tagline": {
+        "en": "Touchstone analysis - S-parameters, loss, group delay, mixed-mode",
+        "pt": "Análise de Touchstone - parâmetros S, perdas, group delay, mixed-mode",
+    },
     "app.refresh": {"en": "Refresh", "pt": "Atualizar"},
     "app.refresh_help": {
         "en": "Reload the files from disk and redraw everything. Use it if the page looks stale.",
@@ -108,6 +112,10 @@ _TEXT: dict[str, dict[Language, str]] = {
         "pt": "Os conjuntos de exemplo não estão disponíveis nesta instalação.",
     },
     "sidebar.upload": {"en": "Touchstone files", "pt": "Arquivos Touchstone"},
+    "sidebar.upload_hint": {
+        "en": "Drop Touchstone files here, or click to choose",
+        "pt": "Arraste arquivos Touchstone aqui, ou clique para escolher",
+    },
     "sidebar.upload_help": {
         "en": "The file extension declares the port count, so keep the original name.",
         "pt": "A extensão declara o número de portas, então mantenha o nome original.",
@@ -265,6 +273,7 @@ _TEXT: dict[str, dict[Language, str]] = {
     "table.uniform": {"en": "uniform", "pt": "uniforme"},
     "table.non_uniform": {"en": "non-uniform", "pt": "não uniforme"},
     # ------------------------------------------------ the headline table
+    "summary.heading": {"en": "Worst cases", "pt": "Piores casos"},
     "summary.quantity": {"en": "Quantity", "pt": "Grandeza"},
     "summary.value": {"en": "Value", "pt": "Valor"},
     "summary.file": {"en": "File", "pt": "Arquivo"},

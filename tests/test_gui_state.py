@@ -358,47 +358,30 @@ def test_comparing_a_mixed_mode_parameter_is_declined_with_guidance() -> None:
 # ----------------------------------------------- the launcher's first run
 
 
-def test_the_first_run_prompt_is_disarmed(tmp_path: Path) -> None:
-    """Without this, Streamlit waits on an Email: prompt and never serves.
+def test_the_launcher_offers_a_port_and_a_browser_switch() -> None:
+    """The whole launcher now. Dash has no first-run prompt to disarm.
 
-    Verified against Streamlit 1.68: the welcome prompt blocks startup
-    entirely, so the port never opens and the command looks like it hung.
+    Streamlit blocked on an "Email:" question before it would serve, so the
+    launcher had to write a credentials file first and four tests guarded
+    that. Dash is an ordinary WSGI application: it is listening as soon as it
+    binds.
     """
-    from si_toolkit.gui.launch import ensure_no_first_run_prompt
+    import argparse
+    from unittest.mock import patch
 
-    target = tmp_path / ".streamlit" / "credentials.toml"
+    from si_toolkit.gui import launch
 
-    assert ensure_no_first_run_prompt(target) is True
-    assert target.exists()
-    assert 'email = ""' in target.read_text(encoding="utf-8")
+    # The launcher imports build_app inside main() so that --help does not
+    # pull Dash in, which is why this patches it where it is defined.
+    with (
+        patch("si_toolkit.gui.app.build_app") as build,
+        patch("webbrowser.open") as browser,
+    ):
+        launch.main(["--port", "9999", "--no-browser"])
 
-
-def test_an_existing_credentials_file_is_left_alone(tmp_path: Path) -> None:
-    """The user's own Streamlit settings must not be overwritten."""
-    from si_toolkit.gui.launch import ensure_no_first_run_prompt
-
-    target = tmp_path / ".streamlit" / "credentials.toml"
-    target.parent.mkdir(parents=True)
-    target.write_text('[general]\nemail = "someone@example.com"\n', encoding="utf-8")
-
-    assert ensure_no_first_run_prompt(target) is False
-    assert "someone@example.com" in target.read_text(encoding="utf-8")
-
-
-def test_an_unwritable_location_is_not_fatal(tmp_path: Path) -> None:
-    """Failing to write the file is worth a prompt, not a crash."""
-    from si_toolkit.gui.launch import ensure_no_first_run_prompt
-
-    blocker = tmp_path / "blocker"
-    blocker.write_text("not a directory", encoding="utf-8")
-
-    assert ensure_no_first_run_prompt(blocker / "credentials.toml") is False
-
-
-def test_the_credentials_path_is_the_one_streamlit_reads() -> None:
-    from si_toolkit.gui.launch import credentials_path
-
-    path = credentials_path()
-
-    assert path.name == "credentials.toml"
-    assert path.parent.name == ".streamlit"
+    build.assert_called_once()
+    build.return_value.run.assert_called_once()
+    assert build.return_value.run.call_args.kwargs["port"] == 9999
+    browser.assert_not_called()
+    assert isinstance(launch.DEFAULT_PORT, int)
+    assert argparse  # the launcher parses its own arguments

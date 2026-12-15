@@ -191,7 +191,7 @@ pip install -e ".[dev,gui]"      # ...and the browser interface
 ```
 
 Dependencies: scikit-rf, NumPy, SciPy, pandas, Matplotlib. Development adds
-pytest, Ruff and MyPy. The browser interface adds Streamlit and is **optional**:
+pytest, Ruff and MyPy. The browser interface adds Dash and is **optional**:
 installing without `[gui]` gives you the full library and command line, and CI
 has a dedicated job that proves it.
 
@@ -297,8 +297,14 @@ si-tool-gui
 
 Opens a local page with the same analyses the command line performs, and the
 same refusals. It is an adapter: `gui/state.py` holds the logic and imports no
-Streamlit, `gui/app.py` holds the widgets and does no arithmetic. Nothing in
-the browser computes a number the core does not already produce.
+web framework at all, `gui/app.py` holds the layout and does no arithmetic.
+Nothing in the browser computes a number the core does not already produce.
+
+Built with Dash. It was Streamlit first, and the move was not a matter of
+taste: a tab strip with a close control on each tab, flags on the language
+buttons and controls in the top corner all had to be written as CSS against
+undocumented class names, two of which silently matched nothing. Dash lays the
+page out explicitly and the toolkit owns `gui/assets/style.css` outright.
 
 **Sidebar** — load the shipped synthetic datasets, or upload your own files.
 An upload is staged to a temporary file keeping its original name and read
@@ -338,10 +344,15 @@ Charts on screen are Plotly; the PNG download buttons still render through
 matplotlib, because a file wants a fixed image rather than a web widget. Both
 draw the same traces, so there is no second implementation of anything.
 
-Tested headlessly with `streamlit.testing.v1.AppTest`, which drives the real
-widgets in-process: 35 tests covering the wiring, the refusals, the size
-controls and the awkward inputs. No screenshots are included in this README
-because none have been taken; run `si-tool-gui` to see it.
+Tested on two levels. The page divides into pure functions - ones that turn a
+result into components, and ones that decide what a click meant - so most of
+it is checked by calling them directly, in about a second. The rest is driven
+through a real browser with Playwright, which is the only thing that sees a
+callback wired to a control that does not exist: Dash fails those in the
+browser and nowhere else, and the page had two.
+
+Run the browser journeys with `pytest -m browser`, or skip them with
+`pytest -m "not browser"`.
 
 ## Example outputs
 

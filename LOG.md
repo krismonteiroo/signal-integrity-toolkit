@@ -457,3 +457,93 @@ is actually used, because the defects that survive unit tests are the ones
 that only appear in sequence. `tests/test_styling.py` is new. The GUI tests
 were migrated off the radio strip and the sidebar dataframe, both of which
 are gone.
+
+---
+
+## 2026-12-15 (evening) — the interface moved from Streamlit to Dash
+
+**Status.** Browser interface rebuilt on Dash. 1239 tests pass (1171 without
+the `[gui]` extra, 1221 without a browser), ruff and `mypy --strict` clean.
+Nothing pushed; no remote.
+
+### Why it moved
+
+Kris asked to see the page. Until that point the whole interface had been
+built without anybody looking at it, which was the real mistake. Driven
+through a real browser it was plainly bad: the unload buttons were large
+empty squares, the top row was clipped off the edge of the viewport by an
+over-aggressive `padding-top`, a Streamlit promotion popup covered the
+corner, and the summary table was dominated by the full Windows path.
+
+He then asked, fairly, why Streamlit at all. The honest answer is that it was
+the wrong tool for an interface with opinions. Every layout request of the
+previous two sessions - a tab strip with a close control on each tab, flags
+on the language buttons, controls in the top corner, the parameters on one
+line, one list of open files - had been met by writing CSS against
+undocumented class names, and **two of those selectors matched nothing at all
+without anything failing**. He chose Dash.
+
+### What the move cost, and what it did not
+
+Nothing of value. `gui/state.py` had been written without a single Streamlit
+import from the beginning, so the core, the analyses, the reports and ~1170
+tests were untouched. What was rewritten is the page itself.
+
+- `gui/app.py` - layout and callbacks
+- `gui/views.py` - pure functions from results to components
+- `gui/registry.py` - the networks a session has open, held server-side,
+  because Dash keeps page state in the browser as JSON and a parsed network
+  is not JSON
+- `gui/flags.py` - the two flags as SVG
+- `gui/assets/style.css` - the whole appearance, owned outright
+- `gui/launch.py` - Dash needs no first-run prompt disarmed, so four tests
+  that guarded Streamlit's `credentials.toml` dance are gone
+
+### Five real defects, found by looking at the rendered page
+
+1. **The band slider was born at 0-1** instead of the file's own sweep, and
+   the band narrows the analysis - so the worst cases underneath were being
+   quoted for 0.05-1 GHz. A wrong number on screen, not a cosmetic fault.
+2. **The parameter strip never rendered** on first draw, because the callback
+   that filled it only fired on a *change* of file.
+3. **Callbacks referenced controls that did not exist yet.** The rail was
+   drawn by a callback, so every callback reading the height slider fired
+   before it existed and the browser logged a `ReferenceError` for each.
+   Those controls now live in the layout.
+4. **A newly created button read as a click.** This is the one worth
+   remembering. Dash fires a callback when one of its inputs is newly
+   *created* as well as when it changes, and a button arrives with
+   `n_clicks` of 0. The file list re-creates its close buttons whenever it is
+   redrawn - which it is on every change of language - so **switching to
+   Portuguese closed every open file**. Guarded now by checking the
+   `n_clicks` behind the trigger, with four tests on it.
+5. **The comparison chart printed "Frequency (GHz)" twice**, the second
+   stranded in the gap between the overlay and the difference panel.
+
+### The limitation Streamlit had is gone
+
+`st.tabs` always reopened a rebuilt strip on its first tab, so adding a
+comparison took the view back to the beginning and there was no supported way
+to say otherwise. Dash lets the page name the open tab, so a new comparison
+is the one you land on.
+
+### Testing
+
+Two levels, and both faster and stronger than what they replace:
+
+- `tests/test_web.py` - 34 tests against pure functions, **under a second**.
+  The Streamlit equivalent took over eight minutes for less coverage.
+- `tests/test_web_journeys.py` - 18 journeys through a real browser via
+  Playwright, marked `browser`. These check what nothing else can: that a
+  callback is wired to a control that exists, and that the page logs no
+  JavaScript error. Defect 3 above was invisible to every other kind of test.
+
+`playwright` is a dev dependency; the journeys skip when it or Chrome is
+absent, so `pytest -m "not browser"` is a complete run without one.
+
+### Note for next time
+
+The lesson is not about frameworks. It is that an interface was built, tested
+and reported as finished without anybody ever looking at it, and the tests all
+passed the whole time. Screenshots are cheap now - `playwright` is installed
+and the journeys already drive a browser. Look at the page.

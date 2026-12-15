@@ -31,9 +31,17 @@ dependencies = [
 gui = [
     # Browser interface. Kept optional so the library and CLI stay light: a
     # user who only wants to import si_toolkit never pulls this in.
-    "streamlit>=1.28",
-    # Interactive charts for the browser. matplotlib still renders every file
-    # export and report, so the library and CLI are unaffected by this.
+    #
+    # Dash rather than Streamlit. The page needs a tab strip with a close
+    # control on each tab, flags on the language buttons and controls in the
+    # top corner, and under Streamlit every one of those was CSS written
+    # against undocumented class names - two of which silently matched
+    # nothing. Dash lays the page out explicitly and the toolkit owns its own
+    # stylesheet.
+    "dash>=2.18",
+    # Interactive charts for the browser, and what Dash draws them with.
+    # matplotlib still renders every file export and report, so the library
+    # and CLI are unaffected by this.
     "plotly>=5.18",
 ]
 dev = [
@@ -41,6 +49,10 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.11",
     "pandas-stubs",
+    # Drives a real browser for the end-to-end journeys. Those are marked
+    # "browser" and skipped when it is absent, so the rest of the suite runs
+    # without it.
+    "playwright>=1.47",
 ]
 
 [project.scripts]
@@ -54,7 +66,9 @@ Repository = "https://github.com/krismonteiroo/signal-integrity-toolkit"
 where = ["src"]
 
 [tool.setuptools.package-data]
-si_toolkit = ["py.typed"]
+# The stylesheet is the page's entire appearance, and Dash serves it from
+# this folder; without it in the wheel an installed copy renders unstyled.
+si_toolkit = ["py.typed", "gui/assets/*.css"]
 
 # ---------------------------------------------------------------- ruff
 [tool.ruff]
@@ -84,7 +98,9 @@ ignore = [
 convention = "numpy"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["D100", "D101", "D102", "D103", "D104"]
+# E402: a module that guards an optional dependency with importorskip has
+# to run the guard before the imports it protects.
+"tests/*" = ["D100", "D101", "D102", "D103", "D104", "E402"]
 "0*__*.py" = ["D100"]
 
 [tool.ruff.lint.pep8-naming]
@@ -105,9 +121,9 @@ module = ["skrf.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# Streamlit and Plotly are optional extras; neither must break type checking
+# Dash and Plotly are optional extras; neither must break type checking
 # when absent. SciPy ships no stubs for scipy.optimize.
-module = ["streamlit.*", "plotly.*", "scipy.*"]
+module = ["dash.*", "plotly.*", "scipy.*"]
 ignore_missing_imports = true
 
 # ---------------------------------------------------------------- pytest
@@ -116,5 +132,6 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
     "gui: needs the optional [gui] extra; deselect with -m 'not gui' to prove the core stands alone",
+    "browser: drives a real browser through Playwright; slow, and skipped when it is not installed",
 ]
 filterwarnings = ["error::DeprecationWarning:si_toolkit.*"]

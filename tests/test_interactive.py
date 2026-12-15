@@ -189,3 +189,21 @@ def test_the_shared_range_can_be_shaded(ideal: NetworkFile, lossy: NetworkFile) 
     interactive.shaded_band(figure, 5.0, 10.0)
 
     assert len(figure.layout.shapes) >= 1
+
+
+def test_the_shared_frequency_axis_is_labelled_once(ideal: NetworkFile, lossy: NetworkFile) -> None:
+    """Two panels, one axis: a second title lands in the gap between them.
+
+    ``_layout`` names the x axis for the single-panel case. When a difference
+    panel is added the axis is shared and belongs to the lower panel, so the
+    upper one must give its title up.
+    """
+    figure = interactive.comparison_figure(compare([ideal, lossy], 2, 1))
+
+    titled = [
+        figure.layout[name].title.text
+        for name in figure.layout.to_plotly_json()
+        if name.startswith("xaxis") and figure.layout[name].title.text
+    ]
+
+    assert titled == ["Frequency (GHz)"], f"the axis is titled {len(titled)} times"
