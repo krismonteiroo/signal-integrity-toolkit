@@ -19,6 +19,18 @@ Thresholds are conventions, and are labelled as such. "20 dB return loss is
 good" is a working rule in interconnect design, not a law of physics, and the
 report says so rather than implying a standard that is not being applied.
 
+Two languages
+-------------
+The sentences come from :mod:`si_toolkit.i18n` rather than being written
+inline, so the same reading can be rendered in English or Portuguese. Only
+the connecting prose moves: "return loss", "group delay" and the parameter
+names stay in English in both, because that is how they are written on a
+Portuguese-language datasheet too.
+
+Numbers are formatted here and substituted into the template, not formatted by
+it. The decision to quote a return loss to one decimal and a frequency to
+three belongs with the physics, not with the wording.
+
 The loss decomposition
 ----------------------
 The one genuine inference here. A uniform lossy line has
@@ -61,6 +73,7 @@ from si_toolkit.core.sparam import (
     return_loss_db,
 )
 from si_toolkit.errors import AnalysisError, SIToolkitError
+from si_toolkit.i18n import DEFAULT_LANGUAGE, Language, translate
 
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
     from si_toolkit.core.compare import Comparison
@@ -85,12 +98,14 @@ Verdict = Literal["good", "watch", "poor", "info"]
 
 #: Working conventions for interconnect return loss, in dB. These are design
 #: rules of thumb, not a standard being applied, and every report that uses
-#: them says so.
+#: them says so. The third element names the phrase in the text catalogue
+#: rather than holding it, so the band reads in whichever language is asked
+#: for.
 _RETURN_LOSS_BANDS: tuple[tuple[float, Verdict, str], ...] = (
-    (20.0, "good", "a well-matched port by the usual interconnect convention"),
-    (15.0, "watch", "acceptable for many links, marginal for a demanding one"),
-    (10.0, "watch", "a visible discontinuity; worth locating"),
-    (0.0, "poor", "a severe mismatch: more than a tenth of the power comes back"),
+    (20.0, "good", "obs.match.band.good"),
+    (15.0, "watch", "obs.match.band.acceptable"),
+    (10.0, "watch", "obs.match.band.visible"),
+    (0.0, "poor", "obs.match.band.severe"),
 )
 
 #: Below this coefficient of determination the two-term loss model is not
@@ -128,7 +143,8 @@ class Observation:
     Parameters
     ----------
     topic
-        What the statement is about: ``"Match"``, ``"Loss"``, and so on.
+        What the statement is about: ``"Match"``, ``"Loss"``, and so on,
+        already rendered in the language it was asked for.
     finding
         The sentence itself, in the terms an engineer would use.
     evidence
@@ -137,7 +153,8 @@ class Observation:
         The criterion or reference behind it, named so a convention is never
         mistaken for a measurement.
     verdict
-        How it should be read at a glance.
+        How it should be read at a glance. A stable English token, not display
+        text: the page maps it to an icon.
     """
 
     topic: str
@@ -285,7 +302,11 @@ def ripple_period_hz(f_hz: FloatArray, values_db: FloatArray) -> float | None:
 
 
 def describe_network(
-    network: NetworkFile, *, output: int = 2, input_port: int = 1
+    network: NetworkFile,
+    *,
+    output: int = 2,
+    input_port: int = 1,
+    language: Language = DEFAULT_LANGUAGE,
 ) -> list[Observation]:
     """Describe one network in the terms an engineer would use.
 
@@ -295,6 +316,8 @@ def describe_network(
         The network to describe.
     output, input_port
         The transmission path to analyse, one-based. Ignored for a one-port.
+    language
+        Which language to write the sentences in.
 
     Returns
     -------
@@ -306,38 +329,41 @@ def describe_network(
     observations: list[Observation] = []
 
     # Whether the file can be trusted comes before anything read from it.
-    for check in (describe_passivity(network), describe_reciprocity(network)):
+    for check in (
+        describe_passivity(network, language=language),
+        describe_reciprocity(network, language=language),
+    ):
         if check is not None:
             observations.append(check)
 
-    observations.append(_describe_match(network))
+    observations.append(_describe_match(network, language))
 
     if network.n_ports > 1:
-        observations += _describe_transmission(network, output, input_port)
+        observations += _describe_transmission(network, output, input_port, language)
         for extra in (
-            describe_loss_per_delay(network, output, input_port),
-            describe_data_rates(network, output, input_port),
-            describe_deviation(network, output, input_port),
+            describe_loss_per_delay(network, output, input_port, language=language),
+            describe_data_rates(network, output, input_port, language=language),
+            describe_deviation(network, output, input_port, language=language),
         ):
             if extra is not None:
                 observations.append(extra)
 
     reflection_period = ripple_period_hz(network.frequency.hz, magnitude_db(network.s(1, 1)))
     if reflection_period is not None:
-        observations.append(_describe_ripple(reflection_period))
+        observations.append(_describe_ripple(reflection_period, language))
 
     return observations
 
 
 def _match_band(worst_db: float) -> tuple[Verdict, str]:
     """Return the working-convention band a return loss falls into."""
-    for threshold, verdict, meaning in _RETURN_LOSS_BANDS:
+    for threshold, verdict, meaning_key in _RETURN_LOSS_BANDS:
         if worst_db >= threshold:
-            return verdict, meaning
+            return verdict, meaning_key
     return _RETURN_LOSS_BANDS[-1][1], _RETURN_LOSS_BANDS[-1][2]
 
 
-def _describe_match(network: NetworkFile) -> Observation:
+def _describe_match(network: NetworkFile, language: Language) -> Observation:
     """Judge the worst return loss against the usual working conventions."""
     values = return_loss_db(network, 1)
     worst_index = int(np.argmin(values))
@@ -346,28 +372,33 @@ def _describe_match(network: NetworkFile) -> Observation:
 
     if worst >= -DEFAULT_DB_FLOOR:
         return Observation(
-            topic="Match",
-            finding="The port does not reflect at all: S11 is identically zero.",
-            evidence="Return loss sits on the dB floor, which means an exact zero "
-            "rather than a very good match.",
-            basis="A floor is applied before the logarithm so an exact zero stays "
-            "finite; it is not a measurement.",
+            topic=translate("obs.topic.match", language),
+            finding=translate("obs.match.zero.finding", language),
+            evidence=translate("obs.match.zero.evidence", language),
+            basis=translate("obs.match.zero.basis", language),
             verdict="good",
         )
 
-    verdict, meaning = _match_band(worst)
+    verdict, meaning_key = _match_band(worst)
     reflected = 100.0 * 10.0 ** (-worst / 10.0)
     return Observation(
-        topic="Match",
-        finding=f"Worst return loss is {worst:.1f} dB at {at_ghz:.3f} GHz, {meaning}.",
-        evidence=f"{reflected:.1f}% of the incident power is reflected there.",
-        basis="Return loss as the match figure of merit; the 20/15/10 dB bands "
-        "are a working interconnect convention, not an applied standard.",
+        topic=translate("obs.topic.match", language),
+        finding=translate(
+            "obs.match.finding",
+            language,
+            worst=f"{worst:.1f}",
+            at_ghz=f"{at_ghz:.3f}",
+            meaning=translate(meaning_key, language),
+        ),
+        evidence=translate("obs.match.evidence", language, reflected=f"{reflected:.1f}"),
+        basis=translate("obs.match.basis", language),
         verdict=verdict,
     )
 
 
-def _describe_transmission(network: NetworkFile, output: int, input_port: int) -> list[Observation]:
+def _describe_transmission(
+    network: NetworkFile, output: int, input_port: int, language: Language
+) -> list[Observation]:
     """Describe the loss on one path, and what it is made of."""
     try:
         loss = insertion_loss_db(network, output=output, input_port=input_port)
@@ -376,57 +407,79 @@ def _describe_transmission(network: NetworkFile, output: int, input_port: int) -
 
     frequency = network.frequency
     name = f"S{output}{input_port}"
+    topic = translate("obs.topic.loss", language)
+    mechanism = translate("obs.topic.loss_mechanism", language)
+
     observations = [
         Observation(
-            topic="Loss",
-            finding=(
-                f"Insertion loss on {name} reaches {loss[-1]:.2f} dB at "
-                f"{frequency.stop_hz / 1e9:g} GHz."
+            topic=topic,
+            finding=translate(
+                "obs.loss.finding",
+                language,
+                name=name,
+                stop_db=f"{loss[-1]:.2f}",
+                stop_ghz=f"{frequency.stop_hz / 1e9:g}",
             ),
-            evidence=f"{loss[0]:.2f} dB at {frequency.start_hz / 1e9:g} GHz, rising to "
-            f"{loss[-1]:.2f} dB.",
-            basis="Insertion loss as -20log10|Smn|, which includes mismatch loss.",
+            evidence=translate(
+                "obs.loss.evidence",
+                language,
+                start_db=f"{loss[0]:.2f}",
+                start_ghz=f"{frequency.start_hz / 1e9:g}",
+                stop_db=f"{loss[-1]:.2f}",
+            ),
+            basis=translate("obs.loss.basis", language),
         )
     ]
 
-    observations.append(_describe_loss_split(network, frequency.hz, loss, name))
+    observations.append(_describe_loss_split(network, frequency.hz, loss, name, language))
 
     mismatch = mismatch_loss_db(network, 1)
     dissipated = float(loss[-1] - mismatch[-1])
     if abs(dissipated) < 0.05:
         observations.append(
             Observation(
-                topic="Loss mechanism",
-                finding="Essentially none of that loss is dissipation: the device "
-                "is lossless and what is missing was reflected.",
-                evidence=f"Mismatch loss accounts for {mismatch[-1]:.2f} dB of the "
-                f"{loss[-1]:.2f} dB.",
-                basis="|S11|^2 + |S21|^2 = 1 for a lossless two-port (Pozar ch. 4).",
+                topic=mechanism,
+                finding=translate("obs.lossless.finding", language),
+                evidence=translate(
+                    "obs.lossless.evidence",
+                    language,
+                    mismatch=f"{mismatch[-1]:.2f}",
+                    total=f"{loss[-1]:.2f}",
+                ),
+                basis=translate("obs.lossless.basis", language),
             )
         )
     elif mismatch[-1] > 0.05:
         observations.append(
             Observation(
-                topic="Loss mechanism",
-                finding=f"Of the {loss[-1]:.2f} dB, about {mismatch[-1]:.2f} dB is "
-                f"mismatch and {dissipated:.2f} dB is dissipated.",
-                evidence=f"Mismatch loss -10log10(1-|S11|^2) = {mismatch[-1]:.2f} dB "
-                f"at the top of the band.",
-                basis="Separating reflection from dissipation (Pozar ch. 4).",
+                topic=mechanism,
+                finding=translate(
+                    "obs.mismatch.finding",
+                    language,
+                    total=f"{loss[-1]:.2f}",
+                    mismatch=f"{mismatch[-1]:.2f}",
+                    dissipated=f"{dissipated:.2f}",
+                ),
+                evidence=translate(
+                    "obs.mismatch.evidence", language, mismatch=f"{mismatch[-1]:.2f}"
+                ),
+                basis=translate("obs.mismatch.basis", language),
             )
         )
 
-    null = _describe_null(network, output, input_port)
+    null = _describe_null(network, output, input_port, language)
     if null is not None:
         observations.append(null)
 
-    delay = _describe_delay(network, output, input_port)
+    delay = _describe_delay(network, output, input_port, language)
     if delay is not None:
         observations.append(delay)
     return observations
 
 
-def _describe_null(network: NetworkFile, output: int, input_port: int) -> Observation | None:
+def _describe_null(
+    network: NetworkFile, output: int, input_port: int, language: Language
+) -> Observation | None:
     """Report a deep transmission null, which is usually the point of the plot.
 
     A resonant structure is defined by where it stops transmitting, so a
@@ -445,36 +498,50 @@ def _describe_null(network: NetworkFile, output: int, input_port: int) -> Observ
 
     at_ghz = float(network.frequency.hz[deepest] / 1e9)
     return Observation(
-        topic="Resonance",
-        finding=f"Transmission collapses at {at_ghz:.3f} GHz, {depth:.1f} dB below "
-        f"the rest of the band: the structure resonates there.",
-        evidence=f"|S{output}{input_port}| reaches {magnitude[deepest]:.1f} dB at "
-        f"{at_ghz:.3f} GHz against a median of {np.median(magnitude):.1f} dB.",
-        basis=f"A dip more than {_NULL_DEPTH_DB:.0f} dB below the median counts as "
-        f"a null. Phase, and so group delay, carries no information there.",
+        topic=translate("obs.topic.resonance", language),
+        finding=translate(
+            "obs.null.finding", language, at_ghz=f"{at_ghz:.3f}", depth=f"{depth:.1f}"
+        ),
+        evidence=translate(
+            "obs.null.evidence",
+            language,
+            name=f"S{output}{input_port}",
+            value=f"{magnitude[deepest]:.1f}",
+            at_ghz=f"{at_ghz:.3f}",
+            median=f"{np.median(magnitude):.1f}",
+        ),
+        basis=translate("obs.null.basis", language, depth=f"{_NULL_DEPTH_DB:.0f}"),
         verdict="watch",
     )
 
 
 def _describe_loss_split(
-    network: NetworkFile, f_hz: FloatArray, loss_db: FloatArray, name: str
+    network: NetworkFile,
+    f_hz: FloatArray,
+    loss_db: FloatArray,
+    name: str,
+    language: Language,
 ) -> Observation:
     """Report how much of the loss is conductor and how much dielectric."""
     fit = fit_loss_mechanisms(f_hz, loss_db)
+    topic = translate("obs.topic.loss_mechanism", language)
 
     if not fit.describes_a_line:
         return Observation(
-            topic="Loss mechanism",
-            finding=f"{name} does not follow the loss shape of a uniform line, so "
-            f"the conductor and dielectric split is not meaningful here.",
+            topic=topic,
+            finding=translate("obs.split.nofit.finding", language, name=name),
             evidence=(
-                "A a*sqrt(f) + b*f fit explains none of the variation."
+                translate("obs.split.nofit.evidence_none", language)
                 if fit.quality <= 0
-                else f"A a*sqrt(f) + b*f fit explains only {100 * fit.quality:.0f}% "
-                f"of the variation."
+                else translate(
+                    "obs.split.nofit.evidence_some",
+                    language,
+                    quality=f"{100 * fit.quality:.0f}",
+                )
             ),
-            basis=f"Two-term loss model (Hall & Heck ch. 5); reported only above "
-            f"{100 * _MIN_FIT_QUALITY:.0f}% fit quality.",
+            basis=translate(
+                "obs.split.nofit.basis", language, minimum=f"{100 * _MIN_FIT_QUALITY:.0f}"
+            ),
             verdict="info",
         )
 
@@ -488,40 +555,57 @@ def _describe_loss_split(
     # only that it cannot be resolved. Saying "0.00 dB from the conductor"
     # would claim far more than the data supports.
     if total > 0 and min(conductor, dielectric) / total < _SEPARABLE_SHARE:
-        alone = "dielectric" if dielectric > conductor else "conductor"
+        alone = translate(
+            "obs.split.dielectric" if dielectric > conductor else "obs.split.conductor",
+            language,
+        )
         return Observation(
-            topic="Loss mechanism",
-            finding=f"The loss is consistent with {alone} loss alone over this "
-            f"band, though a small contribution from the other mechanism could "
-            f"not be distinguished from it.",
-            evidence=f"Fit of a*sqrt(f) + b*f explains {100 * fit.quality:.1f}% of "
-            f"the variation and puts {max(share, 100 - share):.0f}% on the "
-            f"{alone} term.",
-            basis="sqrt(f) and f are strongly correlated over a finite band, so a "
-            "split this lopsided is not evidence that the smaller term is absent.",
+            topic=topic,
+            finding=translate("obs.split.lopsided.finding", language, alone=alone),
+            evidence=translate(
+                "obs.split.lopsided.evidence",
+                language,
+                quality=f"{100 * fit.quality:.1f}",
+                share=f"{max(share, 100 - share):.0f}",
+                alone=alone,
+            ),
+            basis=translate("obs.split.lopsided.basis", language),
         )
 
     crossover = fit.crossover_hz
     where = (
-        f" The two contribute equally at {crossover / 1e9:.2f} GHz."
+        translate("obs.split.where", language, crossover=f"{crossover / 1e9:.2f}")
         if crossover is not None and f_hz[0] < crossover < f_hz[-1]
         else ""
     )
-    dominant = "conductor" if conductor >= dielectric else "dielectric"
+    dominant = translate(
+        "obs.split.conductor" if conductor >= dielectric else "obs.split.dielectric",
+        language,
+    )
 
     return Observation(
-        topic="Loss mechanism",
-        finding=f"The loss is {dominant}-dominated at the top of the band: "
-        f"{conductor:.2f} dB from the conductor and {dielectric:.2f} dB from the "
-        f"dielectric.{where}",
-        evidence=f"Fit of a*sqrt(f) + b*f explains {100 * fit.quality:.1f}% of the "
-        f"variation; conductor takes {share:.0f}% of the total.",
-        basis="Skin-effect loss rises as sqrt(f) and dielectric loss linearly "
-        "(Hall & Heck ch. 5; Bogatin ch. 9).",
+        topic=topic,
+        finding=translate(
+            "obs.split.finding",
+            language,
+            dominant=dominant,
+            conductor=f"{conductor:.2f}",
+            dielectric=f"{dielectric:.2f}",
+            where=where,
+        ),
+        evidence=translate(
+            "obs.split.evidence",
+            language,
+            quality=f"{100 * fit.quality:.1f}",
+            share=f"{share:.0f}",
+        ),
+        basis=translate("obs.split.basis", language),
     )
 
 
-def _describe_delay(network: NetworkFile, output: int, input_port: int) -> Observation | None:
+def _describe_delay(
+    network: NetworkFile, output: int, input_port: int, language: Language
+) -> Observation | None:
     """Describe the group delay, if the sweep can resolve it."""
     try:
         result = group_delay(network, output, input_port)
@@ -541,47 +625,60 @@ def _describe_delay(network: NetworkFile, output: int, input_port: int) -> Obser
         strong_ripple_ps = float(np.max(kept) - np.min(kept)) * 1e12
 
     if flat:
-        finding = (
-            f"Group delay is flat at {mean_ps:.1f} ps, so the path is "
-            f"non-dispersive over this band."
-        )
+        finding = translate("obs.delay.flat", language, mean=f"{mean_ps:.1f}")
     elif strong_ripple_ps is not None and ripple_ps > 2 * strong_ripple_ps:
-        finding = (
-            f"Group delay varies by {ripple_ps:.1f} ps, but that is dominated by "
-            f"frequencies where there is no signal to measure a phase from. Where "
-            f"the magnitude is usable it varies by {strong_ripple_ps:.1f} ps."
+        finding = translate(
+            "obs.delay.null_dominated",
+            language,
+            ripple=f"{ripple_ps:.1f}",
+            strong=f"{strong_ripple_ps:.1f}",
         )
     else:
-        finding = (
-            f"Group delay averages {mean_ps:.1f} ps and varies by {ripple_ps:.1f} ps, "
-            f"so the path is dispersive: different frequencies arrive at different times."
+        finding = translate(
+            "obs.delay.dispersive",
+            language,
+            mean=f"{mean_ps:.1f}",
+            ripple=f"{ripple_ps:.1f}",
         )
 
     return Observation(
-        topic="Delay",
+        topic=translate("obs.topic.delay", language),
         finding=finding,
-        evidence=f"Mean {mean_ps:.1f} ps, peak-to-peak {ripple_ps:.1f} ps.",
-        basis="Group delay as -(1/2pi) dphase/df (Pozar ch. 4); flatness judged "
-        f"against {100 * _FLAT_DELAY_FRACTION:.0f}% of the mean.",
+        evidence=translate(
+            "obs.delay.evidence", language, mean=f"{mean_ps:.1f}", ripple=f"{ripple_ps:.1f}"
+        ),
+        basis=translate("obs.delay.basis", language, fraction=f"{100 * _FLAT_DELAY_FRACTION:.0f}"),
         verdict="info" if flat else "watch",
     )
 
 
-def _describe_ripple(period_hz: float) -> Observation:
+def _describe_ripple(period_hz: float, language: Language) -> Observation:
     """Turn a reflection ripple period into a round-trip time."""
     round_trip_ps = 1e12 / period_hz
     return Observation(
-        topic="Structure",
-        finding=f"The reflection repeats every {period_hz / 1e9:.3f} GHz, which means "
-        f"two discontinuities {round_trip_ps:.0f} ps apart round trip.",
-        evidence=f"Period {period_hz / 1e9:.3f} GHz; round trip = 1 / period.",
-        basis="Periodic interference between two reflections; the time follows "
-        "without assuming a propagation velocity.",
+        topic=translate("obs.topic.structure", language),
+        finding=translate(
+            "obs.ripple.finding",
+            language,
+            period=f"{period_hz / 1e9:.3f}",
+            round_trip=f"{round_trip_ps:.0f}",
+        ),
+        evidence=translate("obs.ripple.evidence", language, period=f"{period_hz / 1e9:.3f}"),
+        basis=translate("obs.ripple.basis", language),
     )
 
 
-def describe_comparison(comparison: Comparison) -> list[Observation]:
+def describe_comparison(
+    comparison: Comparison, *, language: Language = DEFAULT_LANGUAGE
+) -> list[Observation]:
     """Describe how several networks differ, where that can be established.
+
+    Parameters
+    ----------
+    comparison
+        The comparison to read.
+    language
+        Which language to write the sentences in.
 
     Returns
     -------
@@ -595,14 +692,12 @@ def describe_comparison(comparison: Comparison) -> list[Observation]:
     if not comparison.has_numeric_difference:
         observations.append(
             Observation(
-                topic="Comparability",
-                finding="These files share no sampled frequency, so they can be "
-                "overlaid but not subtracted.",
-                evidence=f"The difference is defined at 0 of "
-                f"{len(comparison.frequency)} frequencies.",
-                basis="A difference needs both curves to have a value at the same "
-                "frequency; interpolation would supply one at the cost of "
-                "inventing the points between those measured.",
+                topic=translate("obs.topic.comparability", language),
+                finding=translate("obs.incomparable.finding", language),
+                evidence=translate(
+                    "obs.incomparable.evidence", language, points=len(comparison.frequency)
+                ),
+                basis=translate("obs.incomparable.basis", language),
                 verdict="watch",
             )
         )
@@ -613,7 +708,9 @@ def describe_comparison(comparison: Comparison) -> list[Observation]:
         defined = np.isfinite(difference)
         if not defined.any():
             continue
-        observations.append(_describe_one_difference(label, reference, hz, difference, defined))
+        observations.append(
+            _describe_one_difference(label, reference, hz, difference, defined, language)
+        )
     return observations
 
 
@@ -623,6 +720,7 @@ def _describe_one_difference(
     hz: FloatArray,
     difference: FloatArray,
     defined: np.ndarray,
+    language: Language,
 ) -> Observation:
     """Describe how one network differs from the reference."""
     values = difference[defined]
@@ -630,25 +728,37 @@ def _describe_one_difference(
     mean = float(np.mean(values))
     worst_index = int(np.argmax(np.abs(values)))
 
-    direction = "weaker" if mean < 0 else "stronger"
+    direction = translate(
+        "obs.difference.weaker" if mean < 0 else "obs.difference.stronger", language
+    )
     # A gap that grows with frequency is a loss difference; one that oscillates
     # about zero is a length or impedance difference.
     slope = float(np.polyfit(frequencies, values, 1)[0]) * 1e9
-    trend = (
-        "and the gap widens with frequency, the signature of a loss difference"
-        if abs(slope) > 0.01 and np.sign(slope) == np.sign(mean) and abs(mean) > 0.05
-        else "with no consistent trend across the band"
+    widens = abs(slope) > 0.01 and np.sign(slope) == np.sign(mean) and abs(mean) > 0.05
+    trend = translate(
+        "obs.difference.trend_widens" if widens else "obs.difference.trend_none", language
     )
 
     return Observation(
-        topic="Difference",
-        finding=f"'{label}' is on average {abs(mean):.2f} dB {direction} than "
-        f"'{reference}' {trend}.",
-        evidence=f"Largest deviation {values[worst_index]:+.2f} dB at "
-        f"{frequencies[worst_index] / 1e9:.3f} GHz, over "
-        f"{int(np.count_nonzero(defined))} shared frequencies; "
-        f"trend {slope:+.3f} dB/GHz.",
-        basis="Difference of the two magnitudes in dB, at frequencies both files sampled.",
+        topic=translate("obs.topic.difference", language),
+        finding=translate(
+            "obs.difference.finding",
+            language,
+            label=label,
+            mean=f"{abs(mean):.2f}",
+            direction=direction,
+            reference=reference,
+            trend=trend,
+        ),
+        evidence=translate(
+            "obs.difference.evidence",
+            language,
+            worst=f"{values[worst_index]:+.2f}",
+            at_ghz=f"{frequencies[worst_index] / 1e9:.3f}",
+            points=int(np.count_nonzero(defined)),
+            slope=f"{slope:+.3f}",
+        ),
+        basis=translate("obs.difference.basis", language),
         verdict="info",
     )
 
@@ -656,7 +766,9 @@ def _describe_one_difference(
 # --------------------------------------------------- is the file trustworthy
 
 
-def describe_passivity(network: NetworkFile) -> Observation | None:
+def describe_passivity(
+    network: NetworkFile, *, language: Language = DEFAULT_LANGUAGE
+) -> Observation | None:
     """Report whether the file ever delivers more power than it receives.
 
     Returns ``None`` when the file is passive throughout: a clean result is
@@ -668,21 +780,24 @@ def describe_passivity(network: NetworkFile) -> Observation | None:
         return None
 
     return Observation(
-        topic="File quality",
-        finding=f"The data is not passive at {report.offending_points} of "
-        f"{report.total_points} points: it delivers up to "
-        f"{report.excess_power_percent:.2f}% more power than it receives, worst "
-        f"at {report.worst_at_hz / 1e9:.3f} GHz.",
-        evidence=f"Largest singular value of S is {report.worst:.4f}, where a "
-        f"passive network cannot exceed 1.",
-        basis="Passivity as a quality check on measured or de-embedded data "
-        "(IEEE Std 370-2020). Reading the frequency domain is unaffected; a "
-        "time-domain simulation built on it can be unstable.",
+        topic=translate("obs.topic.file_quality", language),
+        finding=translate(
+            "obs.passivity.finding",
+            language,
+            offending=report.offending_points,
+            total=report.total_points,
+            excess=f"{report.excess_power_percent:.2f}",
+            at_ghz=f"{report.worst_at_hz / 1e9:.3f}",
+        ),
+        evidence=translate("obs.passivity.evidence", language, worst=f"{report.worst:.4f}"),
+        basis=translate("obs.passivity.basis", language),
         verdict="watch",
     )
 
 
-def describe_reciprocity(network: NetworkFile) -> Observation | None:
+def describe_reciprocity(
+    network: NetworkFile, *, language: Language = DEFAULT_LANGUAGE
+) -> Observation | None:
     """Report whether the file transmits differently in each direction."""
     if network.n_ports < 2:
         return None
@@ -692,14 +807,20 @@ def describe_reciprocity(network: NetworkFile) -> Observation | None:
         return None
 
     return Observation(
-        topic="File quality",
-        finding=f"Transmission differs between the two directions by up to "
-        f"{report.worst:.4f} in linear magnitude, worst at "
-        f"{report.worst_at_hz / 1e9:.3f} GHz, which a passive structure cannot do.",
-        evidence=f"max|Smn - Snm| = {report.worst:.4f} ({report.worst_db:.1f} dB).",
-        basis="Reciprocity holds for any structure of ordinary passive materials, "
-        "so a gap is a property of the measurement: calibration, connector "
-        "repeatability, or drift between the two sweeps.",
+        topic=translate("obs.topic.file_quality", language),
+        finding=translate(
+            "obs.reciprocity.finding",
+            language,
+            worst=f"{report.worst:.4f}",
+            at_ghz=f"{report.worst_at_hz / 1e9:.3f}",
+        ),
+        evidence=translate(
+            "obs.reciprocity.evidence",
+            language,
+            worst=f"{report.worst:.4f}",
+            worst_db=f"{report.worst_db:.1f}",
+        ),
+        basis=translate("obs.reciprocity.basis", language),
         verdict="watch",
     )
 
@@ -708,7 +829,11 @@ def describe_reciprocity(network: NetworkFile) -> Observation | None:
 
 
 def describe_loss_per_delay(
-    network: NetworkFile, output: int = 2, input_port: int = 1
+    network: NetworkFile,
+    output: int = 2,
+    input_port: int = 1,
+    *,
+    language: Language = DEFAULT_LANGUAGE,
 ) -> Observation | None:
     """Express the loss per nanosecond of delay, which transfers between boards."""
     try:
@@ -725,17 +850,29 @@ def describe_loss_per_delay(
     per_ns = float(loss[-1]) / mean_delay_ns
 
     return Observation(
-        topic="Loss, normalized",
-        finding=f"That is {per_ns:.2f} dB per nanosecond of delay at "
-        f"{stop_ghz:g} GHz, which can be held against any other interconnect "
-        f"regardless of how long it is.",
-        evidence=f"{loss[-1]:.2f} dB over {mean_delay_ns:.3f} ns of propagation delay.",
-        basis="Normalizing by delay removes the length without requiring it to be known.",
+        topic=translate("obs.topic.loss_normalized", language),
+        finding=translate(
+            "obs.per_delay.finding",
+            language,
+            per_ns=f"{per_ns:.2f}",
+            stop_ghz=f"{stop_ghz:g}",
+        ),
+        evidence=translate(
+            "obs.per_delay.evidence",
+            language,
+            loss=f"{loss[-1]:.2f}",
+            delay=f"{mean_delay_ns:.3f}",
+        ),
+        basis=translate("obs.per_delay.basis", language),
     )
 
 
 def describe_data_rates(
-    network: NetworkFile, output: int = 2, input_port: int = 1
+    network: NetworkFile,
+    output: int = 2,
+    input_port: int = 1,
+    *,
+    language: Language = DEFAULT_LANGUAGE,
 ) -> Observation | None:
     """State the loss at the Nyquist frequency of common NRZ rates."""
     try:
@@ -749,18 +886,23 @@ def describe_data_rates(
 
     parts = ", ".join(f"{rate} Gbps {value:.1f} dB" for rate, value in quoted)
     return Observation(
-        topic="Usable rate",
-        finding=f"At the Nyquist frequency of common NRZ rates the channel costs {parts}.",
-        evidence=f"Insertion loss read at half each bit rate, within the "
-        f"{network.frequency.stop_hz / 1e9:g} GHz the file covers.",
-        basis="NRZ signalling puts its fundamental at half the bit rate, so that "
-        "is where a link budget is spent. Raw channel figures, with no "
-        "equalization assumed.",
+        topic=translate("obs.topic.usable_rate", language),
+        finding=translate("obs.rates.finding", language, parts=parts),
+        evidence=translate(
+            "obs.rates.evidence",
+            language,
+            stop_ghz=f"{network.frequency.stop_hz / 1e9:g}",
+        ),
+        basis=translate("obs.rates.basis", language),
     )
 
 
 def describe_deviation(
-    network: NetworkFile, output: int = 2, input_port: int = 1
+    network: NetworkFile,
+    output: int = 2,
+    input_port: int = 1,
+    *,
+    language: Language = DEFAULT_LANGUAGE,
 ) -> Observation | None:
     """Report how much of the loss is structure rather than smooth attenuation."""
     try:
@@ -772,21 +914,24 @@ def describe_deviation(
     ghz = network.frequency.ghz
     at_ghz = float(ghz[int(np.argmax(np.abs(fit.deviation_db)))])
     clean = fit.rms_db < _CLEAN_DEVIATION_DB
-    judgement = (
-        "so the loss is almost entirely smooth attenuation and the structure is clean"
-        if clean
-        else "so a noticeable part of the loss is structure rather than attenuation"
-    )
+    judgement = translate("obs.deviation.clean" if clean else "obs.deviation.structured", language)
 
     return Observation(
-        topic="Loss deviation",
-        finding=f"Insertion loss departs from its fitted trend by "
-        f"{fit.rms_db:.3f} dB rms, peaking at {fit.peak_db:.2f} dB near "
-        f"{at_ghz:.2f} GHz, {judgement}.",
-        evidence=f"Fitted attenuation {fit.formula()} with f in GHz, explaining "
-        f"{100 * fit.quality:.1f}% of the variation.",
-        basis="Insertion loss deviation against the four-term fitted attenuation "
-        "of IEEE Std 802.3, which separates resonances and reflections from the "
-        "smooth loss trend.",
+        topic=translate("obs.topic.loss_deviation", language),
+        finding=translate(
+            "obs.deviation.finding",
+            language,
+            rms=f"{fit.rms_db:.3f}",
+            peak=f"{fit.peak_db:.2f}",
+            at_ghz=f"{at_ghz:.2f}",
+            judgement=judgement,
+        ),
+        evidence=translate(
+            "obs.deviation.evidence",
+            language,
+            formula=fit.formula(),
+            quality=f"{100 * fit.quality:.1f}",
+        ),
+        basis=translate("obs.deviation.basis", language),
         verdict="info" if clean else "watch",
     )

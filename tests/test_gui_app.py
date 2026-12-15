@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 
+import pandas as pd
 import pytest
 
 pytest.importorskip("streamlit", reason="needs the optional [gui] extra")
@@ -359,7 +361,9 @@ def test_the_chart_size_can_be_changed() -> None:
 
     assert heights, "a height control must exist"
     assert widths, "a width control must exist"
-    assert heights[0].value == "Normal"
+    # The value is a stable token; the words beside it are what gets translated.
+    assert heights[0].value == "normal"
+    assert "Normal" in heights[0].options
 
 
 def test_choosing_a_taller_chart_changes_the_figure() -> None:
@@ -367,7 +371,7 @@ def test_choosing_a_taller_chart_changes_the_figure() -> None:
     before = chart_height(app)
 
     control = next(widget for widget in app.sidebar.select_slider if widget.label == "Height")
-    result = control.set_value("Tall").run()
+    result = control.set_value("tall").run()
 
     assert not result.exception
     assert chart_height(result) > before
@@ -638,6 +642,126 @@ def test_engineering_terms_are_not_translated() -> None:
     assert "return loss" in translate("app.conventions", "pt").lower()
 
 
+def every_string_on_the_page(app: AppTest) -> list[str]:
+    """Return every piece of text the page put on screen.
+
+    Widget labels and their options, headings, captions, markdown and the
+    headers and first column of every table. This is what a reader actually
+    sees, which is what the complaint behind these tests was about.
+    """
+    seen: list[str] = []
+
+    for group in (app.radio, app.get("select_slider")):
+        for widget in group:
+            seen.append(str(widget.label))
+            seen += [str(option) for option in widget.options]
+    for group in (app.selectbox, app.multiselect, app.checkbox, app.slider, app.text_input):
+        seen += [str(widget.label) for widget in group]
+    for group in (app.button, app.get("download_button"), app.subheader, app.caption):
+        seen += [str(getattr(widget, "label", getattr(widget, "value", ""))) for widget in group]
+    seen += [str(widget.value) for widget in app.markdown]
+
+    for frame in app.dataframe:
+        seen += [str(column) for column in frame.value.columns]
+        if len(frame.value.columns):
+            seen += [str(cell) for cell in frame.value.iloc[:, 0]]
+    return [item for item in seen if item.strip()]
+
+
+#: Words that were still English after the first pass at the Portuguese
+#: interface, each one a label or a heading rather than a term of art. The
+#: comparison CSV preview is excluded below, because its column names are
+#: export data and stay English on purpose.
+MUST_NOT_SURVIVE_IN_PORTUGUESE = (
+    "Quantity",
+    "Label",
+    "Points",
+    "Spacing",
+    "Reference impedance",
+    "Worst return loss",
+    "Parameter",
+    "Comparison 1",
+    "Full",
+    "Wide",
+    "Compact",
+    "Very tall",
+    "Loss mechanism",
+    "File quality",
+    "Usable rate",
+    "version",
+    "points",
+)
+
+
+@pytest.mark.parametrize("phrase", MUST_NOT_SURVIVE_IN_PORTUGUESE)
+def test_no_english_label_survives_the_switch_to_portuguese(phrase: str) -> None:
+    """The complaint this work started from, turned into a standing check.
+
+    Rendered with two files loaded so the sidebar table, the headline table,
+    the written reading and the comparison panel are all on the page at once.
+
+    Matched on word boundaries, because several of the translations open with
+    their English counterpart: "Compacto" is not an untranslated "Compact".
+    """
+    app = with_files(MISMATCHED, LOSSY).button("language_pt").click().run()
+    # The exported CSV preview keeps its English column names by design.
+    shown = [item for item in every_string_on_the_page(app) if "frequency_hz" not in item]
+    pattern = re.compile(rf"\b{re.escape(phrase)}\b")
+
+    offenders = [item for item in shown if pattern.search(item)]
+
+    assert not offenders, f"{phrase!r} still shown in Portuguese: {offenders}"
+
+
+def test_the_portuguese_page_still_speaks_the_engineering_vocabulary() -> None:
+    """The other half of the rule: the terms of art must not have been lost.
+
+    Without this, the test above could be satisfied by translating everything,
+    which is the failure mode the policy exists to prevent.
+    """
+    app = with_files(MISMATCHED, LOSSY).button("language_pt").click().run()
+    page = " ".join(every_string_on_the_page(app))
+
+    for term in ("return loss", "insertion loss", "group delay", "mismatch loss"):
+        assert term in page.lower(), f"{term} should not have been translated"
+    assert "S21" in page
+
+
+def test_the_comparison_tabs_are_named_in_the_current_language() -> None:
+    """A set created in English kept its English name across the switch."""
+    app = with_files(MISMATCHED, LOSSY).button("set_add").click().run()
+    assert app.radio("active_set_id").options == ["Comparison 1", "Comparison 2"]
+
+    portuguese = app.button("language_pt").click().run()
+
+    assert portuguese.radio("active_set_id").options == ["Comparação 1", "Comparação 2"]
+    # The selection is held by id, so it survives the renaming of its tab.
+    assert portuguese.radio("active_set_id").value == "2"
+
+
+def headline_table(app: AppTest) -> pd.DataFrame:
+    """Return the two-column table of worst cases shown under the chart."""
+    return next(frame.value for frame in app.dataframe if len(frame.value.columns) == 2)
+
+
+def test_the_headline_table_is_translated_but_keeps_its_numbers() -> None:
+    """The table under the chart is read more than anything else on the page.
+
+    Compared on the figures rather than on the strings: two of the values are
+    sentences with a word inside them, so "0.05 to 20 GHz, 400 points" becomes
+    "0.05 a 20 GHz, 400 pontos" and should. What must not move is any number.
+    """
+    english = headline_table(with_files(MISMATCHED))
+    portuguese = headline_table(with_files(MISMATCHED).button("language_pt").click().run())
+
+    def figures(frame: pd.DataFrame) -> list[list[str]]:
+        return [re.findall(r"[-+]?\d+(?:\.\d+)?", str(value)) for value in frame.iloc[:, 1]]
+
+    assert figures(english) == figures(portuguese)
+    assert list(portuguese.columns) == ["Grandeza", "Valor"]
+    assert "Varredura" in list(portuguese.iloc[:, 0])
+
+
 # ----------------------------------------- the conditional difference panel
 
 
@@ -657,7 +781,7 @@ def test_the_difference_panel_is_absent_when_there_is_nothing_to_show() -> None:
 def test_one_comparison_set_exists_by_default() -> None:
     app = shared(IDEAL, LOSSY)
 
-    assert app.radio("active_set_name").options == ["Comparison 1"]
+    assert app.radio("active_set_id").options == ["Comparison 1"]
 
 
 def test_a_second_comparison_set_can_be_added_and_becomes_active() -> None:
@@ -666,8 +790,8 @@ def test_a_second_comparison_set_can_be_added_and_becomes_active() -> None:
     after = app.button("set_add").click().run()
 
     assert not after.exception
-    assert after.radio("active_set_name").options == ["Comparison 1", "Comparison 2"]
-    assert after.radio("active_set_name").value == "Comparison 2"
+    assert after.radio("active_set_id").options == ["Comparison 1", "Comparison 2"]
+    assert after.radio("active_set_id").value == "2"
 
 
 def test_each_set_keeps_its_own_files_and_parameters() -> None:
@@ -688,7 +812,7 @@ def test_each_set_keeps_its_own_files_and_parameters() -> None:
     )
     second = trace_names(app)
 
-    first = trace_names(app.radio("active_set_name").set_value("Comparison 1").run())
+    first = trace_names(app.radio("active_set_id").set_value("1").run())
 
     assert any("S11" in name for name in second)
     assert any("line_mismatched_50mm" in name for name in second)
@@ -706,7 +830,7 @@ def test_switching_sets_does_not_reset_the_selection() -> None:
 
     after = app.checkbox("compare_param_2_S11").set_value(True).run()
 
-    assert after.radio("active_set_name").value == "Comparison 2"
+    assert after.radio("active_set_id").value == "2"
     assert after.checkbox("compare_param_2_S11").value is True
 
 
@@ -716,7 +840,7 @@ def test_a_set_can_be_deleted() -> None:
     after = app.button("set_delete").click().run()
 
     assert not after.exception
-    assert after.radio("active_set_name").options == ["Comparison 1"]
+    assert after.radio("active_set_id").options == ["Comparison 1"]
 
 
 def test_the_last_set_cannot_be_deleted() -> None:

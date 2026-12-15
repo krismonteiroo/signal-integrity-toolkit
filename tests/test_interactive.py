@@ -79,8 +79,8 @@ def test_height_is_what_was_asked_for(lossy: NetworkFile) -> None:
 def test_the_default_height_is_modest() -> None:
     """A chart that fills the screen pushes the numbers off the bottom of it."""
     assert interactive.DEFAULT_HEIGHT <= 500
-    assert set(interactive.HEIGHT_PRESETS) >= {"Compact", "Normal", "Tall"}
-    assert interactive.HEIGHT_PRESETS["Compact"] < interactive.HEIGHT_PRESETS["Tall"]
+    assert set(interactive.HEIGHT_PRESETS) >= {"compact", "normal", "tall"}
+    assert interactive.HEIGHT_PRESETS["compact"] < interactive.HEIGHT_PRESETS["tall"]
 
 
 def test_plotting_nothing_is_an_error() -> None:

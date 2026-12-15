@@ -9,6 +9,7 @@ number, and the numbers are tested where they are computed.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -427,3 +428,72 @@ def test_the_csv_writes_blanks_rather_than_zeros(tmp_path: Path, ideal_line: Net
 
     reloaded = pd.read_csv(written)
     assert reloaded["half_db"].isna().sum() == 200
+
+
+# --------------------------------------------------- the table in Portuguese
+
+
+def test_the_worst_case_table_is_labelled_in_the_language_asked_for(
+    mismatched_line: NetworkFile,
+) -> None:
+    """The headline table is the first thing read, so its labels must move."""
+    rendered = dict(worst_case_table(summarize(mismatched_line), language="pt"))
+
+    assert "Arquivo" in rendered
+    assert "Portas" in rendered
+    assert "Impedância de referência" in rendered
+    assert "File" not in rendered
+
+
+def test_the_table_keeps_its_values_across_languages(
+    mismatched_line: NetworkFile,
+) -> None:
+    """Only the labels move. A number that changed with the flag would be a bug."""
+    summary = summarize(mismatched_line)
+
+    english = worst_case_table(summary, language="en")
+    portuguese = worst_case_table(summary, language="pt")
+
+    assert len(english) == len(portuguese)
+    for (_, left), (_, right) in zip(english, portuguese, strict=True):
+        assert re.findall(r"[-+]?\d+(?:\.\d+)?", left) == re.findall(r"[-+]?\d+(?:\.\d+)?", right)
+
+
+def test_parameter_names_are_not_translated(mismatched_line: NetworkFile) -> None:
+    """S21 is S21 in both languages, and so is group delay."""
+    names = [name for name, _ in worst_case_table(summarize(mismatched_line), language="pt")]
+
+    assert any("S21" in name for name in names)
+    assert any(name.startswith("Group delay") for name in names)
+    assert any("Insertion loss" in name for name in names)
+
+
+def test_the_table_defaults_to_english(mismatched_line: NetworkFile) -> None:
+    """The command line prints this, and must keep printing what it printed."""
+    summary = summarize(mismatched_line)
+
+    assert worst_case_table(summary) == worst_case_table(summary, language="en")
+
+
+def test_a_summary_written_to_json_stays_english() -> None:
+    """An export is archive-facing: its wording must not follow a browser setting.
+
+    The notes are the only prose in the summary, so they are the only thing a
+    language could leak into. Asking for Portuguese explicitly proves the
+    default path is not merely untested but actually separate.
+    """
+    # A sweep that steps unevenly is the simplest way to earn a note.
+    hz = np.concatenate([np.arange(1, 51) * 50e6, np.arange(26, 51) * 200e6])
+    uneven = NetworkFile(
+        uniform_line_network(hz, length_m=0.01, eps_eff=3.6),
+        Path("uneven.s2p"),
+        label="uneven",
+    )
+
+    english = summarize(uneven)
+    portuguese = summarize(uneven, language="pt")
+
+    assert english.notes, "this fixture is meant to produce a note"
+    assert portuguese.notes != english.notes
+    assert "não" in " ".join(portuguese.notes)
+    assert summarize(uneven).to_dict()["notes"] == english.notes

@@ -52,13 +52,18 @@ DEFAULT_HEIGHT = 420
 pushes the numbers it is supposed to be read against off the bottom of it."""
 
 HEIGHT_PRESETS: dict[str, int] = {
-    "Compact": 300,
-    "Normal": 420,
-    "Tall": 620,
-    "Very tall": 820,
+    "compact": 300,
+    "normal": 420,
+    "tall": 620,
+    "very_tall": 820,
 }
 """Named heights offered in the interface, so a size can be chosen without
-typing a pixel count."""
+typing a pixel count.
+
+Keyed by a stable token rather than by the words shown. The page looks the
+label up in :mod:`si_toolkit.i18n` as ``size.<token>`` when it draws the
+control, so switching language renames the options without changing which one
+is selected."""
 
 _LINE_WIDTH = 1.8
 

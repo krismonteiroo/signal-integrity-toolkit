@@ -296,3 +296,73 @@ pytest 9.2.0, ruff 0.17.7, mypy 2.4.1.
 **How to resume.** Stages are tracked as tasks; the plan is the ten-stage table
 in the session that created this file. Next after Stage 0: Stage 1 — domain
 models, Touchstone loader and error types.
+
+---
+
+## 2026-12-15 — Portuguese interface completed, and two bugs it uncovered
+
+**Status.** Browser interface fully bilingual. 1220 tests pass (1126 without
+the `[gui]` extra), ruff format/check and `mypy --strict` clean. Still nothing
+pushed to any remote.
+
+**What was wrong.** The language toggle shipped earlier translated the widget
+labels but nothing else: the headline table, the sidebar file list, the chart
+size options, the version line and the whole written reading of a device were
+still English under the Brazilian flag. Roughly half the page did not move.
+
+**Decisions taken (2026-12-15).**
+
+- **The text catalogue moved to `src/si_toolkit/i18n.py`**, up from
+  `gui/i18n.py`. The written reading comes out of `core/interpret.py` and the
+  headline table out of `report/summary.py`, and neither may import from
+  `gui`. `gui/i18n.py` remains as a re-export so the page still imports its
+  text from beside itself. Dependency direction: `core`, `report` and `gui`
+  all depend on `i18n`; `i18n` depends on nothing.
+- **Sentences are templates with named placeholders**, formatted with
+  `str.format`. Numbers are formatted at the call site, by the module that
+  knows the physics, and substituted in. This is what makes
+  `test_translation_never_changes_a_number` possible: every figure must
+  survive the language switch in the same order to the same precision.
+- **Three surfaces stay English in both languages, each for its own reason.**
+  Chart axis titles (they are the engineering vocabulary, and the same figures
+  are written to PNG for reports); exported files — `summary.json`, the CSVs,
+  anything `si-tool` writes (archive-facing: wording that follows a browser
+  setting is a bug); exception messages (raised by the core, asserted by the
+  tests, printed by the CLI). `summarize()` and `worst_case_table()` therefore
+  take a `language` keyword defaulting to English, and the export path in the
+  page leaves it at the default while the display path passes the flag.
+- **Engineering vocabulary is not translated**, as before: return loss,
+  insertion loss, group delay, mismatch loss, link budget, ripple, null, S21.
+  Kris confirmed the register must be technical, so the connecting prose uses
+  the terms of SI/RF practice in Portuguese — *efeito pelicular*, *varredura*,
+  *descasamento*, *de-embedded*, *grandeza* — rather than literal renderings.
+  Both halves of the rule are tested: no English label may survive the switch,
+  **and** the terms of art must still be on the page.
+
+**Two real defects found while doing it.**
+
+1. **`format_func` read ambient session state.** The size and chart-kind
+   labellers called `_language()` inside the lambda. Streamlit also calls a
+   `format_func` *outside* the script run, when rebuilding widget state after
+   a rerun, and at that moment the session already describes the next render —
+   so the old page's options were labelled with the new page's words and the
+   selection was lost. Fixed by capturing the language at render time
+   (`_labeller`, `_chart_kind_label`), making the labelling a pure function of
+   its argument. Caught by `test_switching_back_to_english_restores_the_labels`.
+2. **Comparison sets were keyed by their display name.** A set created in
+   English kept the name "Comparison 1" forever, so the tab strip stayed
+   English under the Portuguese flag. Sets are now identified by a number and
+   the label is built on every render; the widget key is `active_set_id`. This
+   also removed the id/name duality in session state. The unused `sets.rename`
+   entry went with it.
+
+**Known limitation, deliberate.** Core exception messages shown via
+`st.error`/`st.warning` are English in both languages — they are the same
+strings the CLI prints and the tests assert. Translating them would mean a
+second catalogue for the error layer; not worth it until someone asks.
+
+**How to resume.** `.venv/Scripts/python.exe -m si_toolkit.gui.launch`, then
+http://localhost:8501. Still open from earlier sessions: the physical-length
+consistency check (compare delay-derived electrical length against a measured
+length), ripple decomposition, and the fact that CI has never executed because
+nothing has been pushed.

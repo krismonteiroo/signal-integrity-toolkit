@@ -26,6 +26,7 @@ from si_toolkit.core.sparam import (
     return_loss_db,
 )
 from si_toolkit.errors import AnalysisError
+from si_toolkit.i18n import DEFAULT_LANGUAGE, Language, translate
 
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
     from si_toolkit.core.models import NetworkFile
@@ -156,7 +157,12 @@ class NetworkSummary:
         }
 
 
-def summarize(network: NetworkFile, *, max_ports: int = _MAX_PORTS_TO_SUMMARIZE) -> NetworkSummary:
+def summarize(
+    network: NetworkFile,
+    *,
+    max_ports: int = _MAX_PORTS_TO_SUMMARIZE,
+    language: Language = DEFAULT_LANGUAGE,
+) -> NetworkSummary:
     """Reduce a network to its headline numbers.
 
     Parameters
@@ -169,6 +175,11 @@ def summarize(network: NetworkFile, *, max_ports: int = _MAX_PORTS_TO_SUMMARIZE)
         a 16-port file would produce 240 path entries. Above this limit only
         the reflection coefficients and the paths driven from port 1 are
         reported, and a note says so.
+    language
+        Which language to write the notes in. It reaches nothing else:
+        every other field is a number or a parameter name. Leave it at the
+        default for anything written to a file, so an export does not
+        change its wording with a browser setting.
 
     Returns
     -------
@@ -179,18 +190,12 @@ def summarize(network: NetworkFile, *, max_ports: int = _MAX_PORTS_TO_SUMMARIZE)
     notes: list[str] = []
 
     if not frequency.is_uniform:
-        notes.append(
-            "the frequency sweep is not uniformly spaced; group delay handles this "
-            "correctly, but any future FFT-based analysis would not"
-        )
+        notes.append(translate("summary.note_non_uniform", language))
 
     ports = [_summarize_port(network, port) for port in range(1, network.n_ports + 1)]
 
     if network.n_ports > max_ports:
-        notes.append(
-            f"the network has {network.n_ports} ports, so only the paths driven from "
-            f"port 1 are reported; the full matrix is in the CSV export"
-        )
+        notes.append(translate("summary.note_many_ports", language, ports=network.n_ports))
         pairs = [(m, 1) for m in range(2, network.n_ports + 1)]
     else:
         pairs = [
@@ -306,7 +311,7 @@ def _delay_or_reason(network: NetworkFile, m: int, n: int) -> _DelaySummary:
     )
 
 
-def _format_return_loss(port: PortSummary) -> str:
+def _format_return_loss(port: PortSummary, language: Language) -> str:
     """Render a return loss, naming the dB floor instead of printing it.
 
     A port that does not reflect at all - exact in synthetic data, and produced
@@ -317,12 +322,28 @@ def _format_return_loss(port: PortSummary) -> str:
     documented floor.
     """
     if port.worst_return_loss_db >= -DEFAULT_DB_FLOOR:
-        return "no reflection at all (S-parameter is identically zero)"
-    return f"{port.worst_return_loss_db:.2f} dB at {port.worst_at_hz / 1e9:.3f} GHz"
+        return translate("summary.no_reflection", language)
+    return translate(
+        "summary.return_loss_value",
+        language,
+        value=f"{port.worst_return_loss_db:.2f}",
+        at_ghz=f"{port.worst_at_hz / 1e9:.3f}",
+    )
 
 
-def worst_case_table(summary: NetworkSummary) -> list[tuple[str, str]]:
-    """Return the summary as label and value pairs, for printing to a terminal.
+def worst_case_table(
+    summary: NetworkSummary, *, language: Language = DEFAULT_LANGUAGE
+) -> list[tuple[str, str]]:
+    """Return the summary as label and value pairs, for printing or display.
+
+    Parameters
+    ----------
+    summary
+        The summary to lay out.
+    language
+        Which language to label the rows in. The values are numbers and
+        parameter names, so only the labels and the two sentences among them
+        actually move.
 
     Returns
     -------
@@ -330,22 +351,34 @@ def worst_case_table(summary: NetworkSummary) -> list[tuple[str, str]]:
         Rows of ``(name, formatted value)`` in the order they should be shown.
     """
     rows: list[tuple[str, str]] = [
-        ("File", summary.path),
-        ("Ports", str(summary.n_ports)),
+        (translate("summary.file", language), summary.path),
+        (translate("summary.ports", language), str(summary.n_ports)),
         (
-            "Sweep",
-            f"{summary.start_hz / 1e9:g} to {summary.stop_hz / 1e9:g} GHz, "
-            f"{summary.n_points} points"
-            f"{'' if summary.uniform_sweep else ', non-uniform'}",
+            translate("summary.sweep", language),
+            translate(
+                "summary.sweep_value",
+                language,
+                start=f"{summary.start_hz / 1e9:g}",
+                stop=f"{summary.stop_hz / 1e9:g}",
+                points=summary.n_points,
+                qualifier=(
+                    ""
+                    if summary.uniform_sweep
+                    else translate("summary.sweep_non_uniform", language)
+                ),
+            ),
         ),
-        ("Reference impedance", f"{summary.reference_impedance_ohm:g} ohm"),
+        (
+            translate("summary.reference_impedance", language),
+            translate("summary.ohm", language, value=f"{summary.reference_impedance_ohm:g}"),
+        ),
     ]
 
     for port in summary.ports:
         rows.append(
             (
-                f"Worst return loss, port {port.port}",
-                _format_return_loss(port),
+                translate("summary.worst_return_loss", language, port=port.port),
+                _format_return_loss(port, language),
             )
         )
 
@@ -353,23 +386,34 @@ def worst_case_table(summary: NetworkSummary) -> list[tuple[str, str]]:
         name = f"S{path.output}{path.input}"
         rows.append(
             (
-                f"Insertion loss at {summary.stop_hz / 1e9:g} GHz, {name}",
+                translate(
+                    "summary.insertion_loss_at",
+                    language,
+                    stop_ghz=f"{summary.stop_hz / 1e9:g}",
+                    name=name,
+                ),
                 # Adding zero turns IEEE-754 negative zero into plain zero, so a
                 # lossless line reports "0.000 dB" rather than "-0.000 dB".
                 f"{round(path.insertion_loss_at_stop_db, 3) + 0.0:.3f} dB",
             )
         )
+        label = translate("summary.group_delay", language, name=name)
         if path.mean_group_delay_s is not None:
             ripple = (path.group_delay_ripple_s or 0.0) * 1e12
             mean_ps = round(path.mean_group_delay_s * 1e12, 3) + 0.0  # kill negative zero
-            text = f"{mean_ps:.3f} ps mean, {ripple:.3f} ps ripple"
+            text = translate(
+                "summary.delay_value", language, mean=f"{mean_ps:.3f}", ripple=f"{ripple:.3f}"
+            )
             if path.group_delay_note is not None and path.group_delay_ripple_strong_s is not None:
-                text += (
-                    f" ({path.group_delay_ripple_strong_s * 1e12:.0f} ps where "
-                    f"|{name}| > {_WEAK_TRANSMISSION_DB:.0f} dB)"
+                text += translate(
+                    "summary.delay_strong",
+                    language,
+                    ripple=f"{path.group_delay_ripple_strong_s * 1e12:.0f}",
+                    name=name,
+                    threshold=f"{_WEAK_TRANSMISSION_DB:.0f}",
                 )
-            rows.append((f"Group delay, {name}", text))
+            rows.append((label, text))
         elif path.group_delay_note is not None:
-            rows.append((f"Group delay, {name}", "not computed"))
+            rows.append((label, translate("summary.not_computed", language)))
 
     return rows

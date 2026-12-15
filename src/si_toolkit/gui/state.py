@@ -33,6 +33,7 @@ from si_toolkit.core.mixedmode import to_mixed_mode
 from si_toolkit.core.models import NetworkFile
 from si_toolkit.core.sparam import ParameterTrace, trace
 from si_toolkit.errors import AnalysisError, SIToolkitError
+from si_toolkit.i18n import DEFAULT_LANGUAGE, Language, translate
 from si_toolkit.io.loader import load_network
 from si_toolkit.parsing import ParameterSpec
 from si_toolkit.report.summary import NetworkSummary, summarize
@@ -174,17 +175,24 @@ def load_bytes(name: str, data: bytes, *, label: str | None = None) -> LoadOutco
     return outcome
 
 
-def describe(network: NetworkFile) -> dict[str, str]:
-    """Return a short description of a network, for a file list."""
+def describe(network: NetworkFile, *, language: Language = DEFAULT_LANGUAGE) -> dict[str, str]:
+    """Return a short description of a network, for a file list.
+
+    The keys become the column headers of the sidebar table, so they are
+    translated; the values are numbers, a label and a unit, so they are not,
+    except for the one word that says whether the sweep steps evenly.
+    """
     frequency = network.frequency
     return {
-        "Label": network.label,
-        "Ports": str(network.n_ports),
-        "Points": str(frequency.n_points),
-        "Start": f"{frequency.start_hz / 1e9:g} GHz",
-        "Stop": f"{frequency.stop_hz / 1e9:g} GHz",
-        "Spacing": "uniform" if frequency.is_uniform else "non-uniform",
-        "Z0": f"{network.reference_impedance.flat[0].real:g} ohm",
+        translate("table.label", language): network.label,
+        translate("table.ports", language): str(network.n_ports),
+        translate("table.points", language): str(frequency.n_points),
+        translate("table.start", language): f"{frequency.start_hz / 1e9:g} GHz",
+        translate("table.stop", language): f"{frequency.stop_hz / 1e9:g} GHz",
+        translate("table.spacing", language): translate(
+            "table.uniform" if frequency.is_uniform else "table.non_uniform", language
+        ),
+        translate("table.z0", language): f"{network.reference_impedance.flat[0].real:g} ohm",
     }
 
 
@@ -259,9 +267,16 @@ def band_limited(network: NetworkFile, low_hz: float, high_hz: float) -> Network
     return NetworkFile(network=sliced, path=network.path, label=network.label)
 
 
-def summarize_network(network: NetworkFile) -> NetworkSummary:
-    """Return the same summary the command line prints."""
-    return summarize(network)
+def summarize_network(
+    network: NetworkFile, *, language: Language = DEFAULT_LANGUAGE
+) -> NetworkSummary:
+    """Return the same summary the command line prints.
+
+    ``language`` reaches only the notes. Leave it at the default when the
+    summary is on its way into a file, so an export reads the same wherever
+    it ends up.
+    """
+    return summarize(network, language=language)
 
 
 def build_traces(
@@ -351,7 +366,11 @@ def compare_networks(
 
 
 def interpret_network(
-    network: NetworkFile, *, output: int = 2, input_port: int = 1
+    network: NetworkFile,
+    *,
+    output: int = 2,
+    input_port: int = 1,
+    language: Language = DEFAULT_LANGUAGE,
 ) -> list[Observation]:
     """Return the written reading of one network, or nothing if it fails.
 
@@ -360,14 +379,16 @@ def interpret_network(
     failure here returns an empty list rather than propagating.
     """
     try:
-        return describe_network(network, output=output, input_port=input_port)
+        return describe_network(network, output=output, input_port=input_port, language=language)
     except SIToolkitError:
         return []
 
 
-def interpret_comparison(comparison: Comparison) -> list[Observation]:
+def interpret_comparison(
+    comparison: Comparison, *, language: Language = DEFAULT_LANGUAGE
+) -> list[Observation]:
     """Return the written reading of a comparison, or nothing if it fails."""
     try:
-        return describe_comparison(comparison)
+        return describe_comparison(comparison, language=language)
     except SIToolkitError:
         return []

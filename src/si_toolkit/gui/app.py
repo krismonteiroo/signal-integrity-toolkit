@@ -39,6 +39,8 @@ from si_toolkit.viz import interactive
 from si_toolkit.viz.plots import plot_comparison, plot_group_delay, plot_magnitude, plot_phase
 
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
+    from collections.abc import Callable
+
     from matplotlib.figure import Figure
 
     from si_toolkit.core.compare import Comparison
@@ -46,8 +48,10 @@ if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
     from si_toolkit.parsing import ParameterSpec
 
 #: Chart width as a fraction of the page. A chart spanning a wide monitor is
-#: often harder to read than a narrower one, so the choice is offered.
-WIDTH_CHOICES: dict[str, float] = {"Full": 1.0, "Wide": 0.75, "Medium": 0.55}
+#: often harder to read than a narrower one, so the choice is offered. Keyed
+#: by a stable token, with the label looked up as ``size.<token>`` only when
+#: the control is drawn.
+WIDTH_CHOICES: dict[str, float] = {"full": 1.0, "wide": 0.75, "medium": 0.55}
 
 _VERDICT_MARK = {"good": "✅", "watch": "⚠️", "poor": "🔴", "info": "•"}
 
@@ -69,9 +73,40 @@ def _language() -> Language:
     return chosen if chosen in LANGUAGES else DEFAULT_LANGUAGE
 
 
-def _t(key: str) -> str:
-    """Return interface text in the current language."""
-    return translate(key, _language())
+def _chart_kind_label() -> Callable[[str], str]:
+    """Return the labeller for the chart-kind radio.
+
+    Separate from :func:`_labeller` only because the chart kinds map to
+    catalogue keys rather than sharing a prefix; the reason for capturing the
+    language is the same.
+    """
+    language = _language()
+    return lambda value: translate(_CHART_KINDS[value], language)
+
+
+def _labeller(prefix: str) -> Callable[[str], str]:
+    """Return a function that names an option, in the language of this render.
+
+    The language is captured here rather than read inside the returned
+    function. Streamlit calls a ``format_func`` outside the script run as well
+    as inside it - when rebuilding widget state after a rerun, for instance -
+    and at that moment the ambient session state may already describe the
+    *next* render. A function that reads it then labels the options of the old
+    page with the words of the new one, and the selection is lost. Closing
+    over the value makes the labelling a pure function of its argument.
+    """
+    language = _language()
+    return lambda token: translate(f"{prefix}.{token}", language)
+
+
+def _t(key: str, **values: object) -> str:
+    """Return interface text in the current language.
+
+    Any ``values`` are substituted into the template, so a label carrying a
+    number is still one catalogue entry rather than an f-string assembled
+    around a translated fragment.
+    """
+    return translate(key, _language(), **values)
 
 
 # --------------------------------------------------------------- caching
@@ -131,7 +166,7 @@ def _top_controls() -> None:
 def _sidebar() -> tuple[list[NetworkFile], int, float]:
     """Render the file panel and the chart size controls."""
     st.sidebar.title(_t("app.title"))
-    st.sidebar.caption(f"version {__version__}")
+    st.sidebar.caption(_t("app.version", version=__version__))
 
     outcomes: list[state.LoadOutcome] = []
 
@@ -171,7 +206,7 @@ def _sidebar() -> tuple[list[NetworkFile], int, float]:
         st.sidebar.divider()
         st.sidebar.subheader(_t("sidebar.loaded"))
         st.sidebar.dataframe(
-            pd.DataFrame([state.describe(network) for network in networks]),
+            pd.DataFrame([state.describe(network, language=_language()) for network in networks]),
             hide_index=True,
             width="stretch",
         )
@@ -188,7 +223,8 @@ def _size_controls() -> tuple[int, float]:
     preset = st.sidebar.select_slider(
         _t("sidebar.height"),
         options=list(interactive.HEIGHT_PRESETS),
-        value="Normal",
+        value="normal",
+        format_func=_labeller("size"),
         key="chart_height_preset",
     )
     height = interactive.HEIGHT_PRESETS[str(preset)]
@@ -210,6 +246,7 @@ def _size_controls() -> tuple[int, float]:
         options=list(WIDTH_CHOICES),
         index=0,
         horizontal=True,
+        format_func=_labeller("size"),
         key="chart_width",
     )
     return height, WIDTH_CHOICES[str(width_name)]
@@ -371,7 +408,7 @@ def _analyze_tab(networks: list[NetworkFile], height: int, width: float) -> None
             st.radio(
                 _t("control.chart"),
                 options=list(_CHART_KINDS),
-                format_func=lambda value: _t(_CHART_KINDS[value]),
+                format_func=_chart_kind_label(),
                 horizontal=True,
                 key="analyze_kind",
             )
@@ -382,7 +419,7 @@ def _analyze_tab(networks: list[NetworkFile], height: int, width: float) -> None
         specs = _parameter_checkboxes(banded, key="analyze_param", default=["S11", "S21"])
 
     with chart:
-        st.subheader(f"{banded.label} — {banded.frequency.n_points} points")
+        st.subheader(_t("control.points", label=banded.label, points=banded.frequency.n_points))
         if specs:
             _render_analysis_chart(
                 banded,
@@ -396,9 +433,14 @@ def _analyze_tab(networks: list[NetworkFile], height: int, width: float) -> None
         else:
             st.info(_t("control.pick_one"))
 
-    summary = state.summarize_network(banded)
+    # Shown, not exported, so this one follows the flag. The copies built for
+    # download below ask for the default language instead.
+    summary = state.summarize_network(banded, language=_language())
     st.dataframe(
-        pd.DataFrame(worst_case_table(summary), columns=["Quantity", "Value"]),
+        pd.DataFrame(
+            worst_case_table(summary, language=_language()),
+            columns=[_t("summary.quantity"), _t("summary.value")],
+        ),
         hide_index=True,
         width="stretch",
     )
@@ -406,7 +448,9 @@ def _analyze_tab(networks: list[NetworkFile], height: int, width: float) -> None
     for note in summary.notes:
         st.info(note)
 
-    _observations_panel(state.interpret_network(banded), title=_t("reading.device"))
+    _observations_panel(
+        state.interpret_network(banded, language=_language()), title=_t("reading.device")
+    )
     _export_row(banded)
 
 
@@ -488,13 +532,20 @@ def _export_row(network: NetworkFile) -> None:
 # ------------------------------------------------------------- compare tab
 
 
-def _comparison_sets() -> list[dict[str, str]]:
-    """Return the comparison sets, creating the first one on demand."""
-    return list(
-        st.session_state.setdefault(
-            "comparison_sets", [{"id": "1", "name": f"{_t('sets.default_name')} 1"}]
-        )
-    )
+def _comparison_sets() -> list[str]:
+    """Return the ids of the comparison sets, creating the first on demand.
+
+    Sets are identified by a number, never by the words on their tab. A name
+    stored at creation keeps the language it was created in, which is how
+    "Comparison 1" used to survive a switch to Portuguese; an id does not say
+    anything in any language, so the label can be built fresh on every render.
+    """
+    return list(st.session_state.setdefault("comparison_sets", ["1"]))
+
+
+def _set_label(set_id: str, language: Language) -> str:
+    """Return the words shown on one set's tab."""
+    return f"{translate('sets.default_name', language)} {set_id}"
 
 
 def _add_comparison_set() -> None:
@@ -503,29 +554,27 @@ def _add_comparison_set() -> None:
     Run as a button callback rather than inline. Streamlit refuses to let a
     widget's key be written once that widget has been instantiated, and
     callbacks run before the widgets are built on the following rerun, which
-    is the only point at which ``active_set_name`` can be set.
+    is the only point at which ``active_set_id`` can be set.
     """
-    sets = list(st.session_state.get("comparison_sets", []))
-    fresh = str(max((int(item["id"]) for item in sets), default=0) + 1)
-    name = f"{_t('sets.default_name')} {fresh}"
-    sets.append({"id": fresh, "name": name})
-    st.session_state["comparison_sets"] = sets
-    st.session_state["active_set_name"] = name
+    ids = list(st.session_state.get("comparison_sets", []))
+    fresh = str(max((int(item) for item in ids), default=0) + 1)
+    ids.append(fresh)
+    st.session_state["comparison_sets"] = ids
+    st.session_state["active_set_id"] = fresh
 
 
 def _delete_comparison_set() -> None:
     """Remove the set being shown, keeping at least one."""
-    sets = list(st.session_state.get("comparison_sets", []))
-    if len(sets) <= 1:
+    ids = list(st.session_state.get("comparison_sets", []))
+    if len(ids) <= 1:
         return
 
-    active = st.session_state.get("active_set_name")
-    remaining = [item for item in sets if item["name"] != active]
+    remaining = [item for item in ids if item != st.session_state.get("active_set_id")]
     if not remaining:
         return
 
     st.session_state["comparison_sets"] = remaining
-    st.session_state["active_set_name"] = remaining[0]["name"]
+    st.session_state["active_set_id"] = remaining[0]
 
 
 def _set_strip() -> str:
@@ -536,8 +585,8 @@ def _set_strip() -> str:
     would bounce the user to the first on every click. This reads like a tab
     strip and keeps its place.
     """
-    sets = _comparison_sets()
-    by_name = {item["name"]: item["id"] for item in sets}
+    ids = _comparison_sets()
+    language = _language()
 
     strip, add, remove = st.columns([6, 1, 1])
 
@@ -545,9 +594,10 @@ def _set_strip() -> str:
         chosen = str(
             st.radio(
                 _t("sets.strip"),
-                options=list(by_name),
+                options=ids,
                 horizontal=True,
-                key="active_set_name",
+                format_func=lambda set_id: _set_label(set_id, language),
+                key="active_set_id",
                 label_visibility="collapsed",
             )
         )
@@ -566,12 +616,12 @@ def _set_strip() -> str:
             _t("sets.delete"),
             key="set_delete",
             width="stretch",
-            disabled=len(sets) == 1,
+            disabled=len(ids) == 1,
             help=_t("sets.delete_help"),
             on_click=_delete_comparison_set,
         )
 
-    return by_name.get(chosen, sets[0]["id"])
+    return chosen if chosen in ids else ids[0]
 
 
 def _compare_tab(networks: list[NetworkFile], height: int, width: float) -> None:
@@ -642,7 +692,10 @@ def _compare_set(networks: list[NetworkFile], height: int, width: float, *, set_
     _show_chart(figure, width, key=f"compare_chart_{set_id}")
 
     _compare_status(comparisons)
-    _observations_panel(state.interpret_comparison(comparisons[0]), title=_t("reading.comparison"))
+    _observations_panel(
+        state.interpret_comparison(comparisons[0], language=_language()),
+        title=_t("reading.comparison"),
+    )
     _compare_downloads(comparisons[0], specs[0], set_id=set_id)
 
 
@@ -657,7 +710,7 @@ def _compare_status(comparisons: list[Comparison]) -> None:
         rms = item.rms_difference_db()
         rows += [
             {
-                "Parameter": item.reference.name,
+                _t("compare.parameter"): item.reference.name,
                 _t("compare.against"): label,
                 _t("compare.worst"): "—" if worst[label] is None else round(worst[label] or 0.0, 3),
                 _t("compare.rms"): "—" if rms[label] is None else round(rms[label] or 0.0, 3),

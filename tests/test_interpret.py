@@ -13,6 +13,7 @@ as though it could, and that the dB floor is never read out as a measurement.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -466,3 +467,110 @@ def test_the_fitted_trend_is_reported_as_a_formula() -> None:
 def test_the_attenuation_fit_needs_enough_points() -> None:
     with pytest.raises(AnalysisError, match="at least 5 points"):
         fit_attenuation(np.array([1e9, 2e9, 3e9]), np.array([0.1, 0.2, 0.3]))
+
+
+# ------------------------------------------------------ the second language
+
+
+def numbers_in(text: str) -> list[str]:
+    """Return every number a sentence quotes, in the order it quotes them."""
+    return re.findall(r"[-+]?\d+(?:\.\d+)?", text)
+
+
+def rendered(observations: Sequence[Observation]) -> str:
+    """Return everything an observation list would put on screen."""
+    return " ".join(
+        f"{item.topic} {item.finding} {item.evidence} {item.basis}" for item in observations
+    )
+
+
+def test_the_reading_is_written_in_the_language_asked_for() -> None:
+    """The whole point: a Portuguese reader gets Portuguese sentences."""
+    network = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+
+    portuguese = rendered(describe_network(network, language="pt"))
+
+    assert "Mecanismo de perda" in portuguese
+    assert "Loss mechanism" not in portuguese
+
+
+def test_the_reading_defaults_to_english() -> None:
+    """Asking for nothing must not quietly change what the CLI has always said."""
+    network = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+
+    assert rendered(describe_network(network)) == rendered(describe_network(network, language="en"))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "line_lossy_10mm.s2p",
+        "line_ideal_10mm.s2p",
+        "line_mismatched_50mm.s2p",
+        "resonator_stub_10ghz.s2p",
+    ],
+)
+def test_translation_never_changes_a_number(name: str) -> None:
+    """Language is presentation. A figure that moved between the two would be a bug.
+
+    This is the test that matters: the templates carry the words and the
+    module carries the physics, so every quantity must survive the switch
+    untouched, in the same order, to the same precision.
+    """
+    network = load_network(DATA_DIR / name)
+
+    english = describe_network(network, language="en")
+    portuguese = describe_network(network, language="pt")
+
+    assert len(english) == len(portuguese)
+    for left, right in zip(english, portuguese, strict=True):
+        assert numbers_in(left.finding) == numbers_in(right.finding), left.finding
+        assert numbers_in(left.evidence) == numbers_in(right.evidence), left.evidence
+        assert left.verdict == right.verdict
+
+
+@pytest.mark.parametrize(
+    "name", ["line_lossy_10mm.s2p", "resonator_stub_10ghz.s2p", "line_mismatched_50mm.s2p"]
+)
+def test_no_placeholder_survives_into_the_text(name: str) -> None:
+    """An unsubstituted ``{value}`` is the classic way a catalogue breaks."""
+    network = load_network(DATA_DIR / name)
+
+    for language in ("en", "pt"):
+        text = rendered(describe_network(network, language=language))
+        assert "{" not in text and "}" not in text, f"{language}: {text}"
+
+
+def test_engineering_vocabulary_stays_english_in_portuguese() -> None:
+    """The deliberate line, checked on real output rather than on the catalogue."""
+    network = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+
+    text = rendered(describe_network(network, language="pt"))
+
+    assert "insertion loss" in text.lower()
+    assert "group delay" in text.lower()
+    assert "S21" in text
+
+
+def test_a_named_convention_is_translated_with_its_judgement() -> None:
+    """The band a return loss falls into is prose, so it moves with the rest."""
+    network = load_network(DATA_DIR / "line_mismatched_50mm.s2p")
+
+    finding = finding_for(describe_network(network, language="pt"), "Casamento")
+
+    assert "descasamento severo" in finding
+    assert "return loss" in finding  # the term itself does not move
+
+
+def test_a_comparison_is_read_in_portuguese_too() -> None:
+    """The Compare tab shows the same panel and must follow the same flag."""
+    ideal = load_network(DATA_DIR / "line_ideal_10mm.s2p")
+    lossy = load_network(DATA_DIR / "line_lossy_10mm.s2p")
+    comparison = compare([ideal, lossy], 2, 1)
+
+    finding = finding_for(describe_comparison(comparison, language="pt"), "Diferença")
+
+    assert "em média" in finding
+    assert numbers_in(finding) == numbers_in(
+        finding_for(describe_comparison(comparison, language="en"), "Difference")
+    )
