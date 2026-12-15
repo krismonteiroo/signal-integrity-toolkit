@@ -115,6 +115,36 @@ def index_of(order: list[str], needle: str) -> int:
     raise AssertionError(f"{needle!r} not found in {order}")
 
 
+def loaded_files(app: AppTest) -> list[str]:
+    """Return the labels in the sidebar's list of loaded files.
+
+    The list used to be a dataframe. It is now one row per file - a name and
+    a caption underneath it - so that the uploader's own copy of the names
+    could be hidden and only one list remain.
+    """
+    return [
+        str(widget.key).removeprefix("unload_")
+        for widget in app.button
+        if str(widget.key).startswith("unload_")
+    ]
+
+
+def file_detail(app: AppTest, label: str) -> str:
+    """Return the one-line description shown under one loaded file."""
+    captions = [str(item.value) for item in app.sidebar.caption]
+    names = loaded_files(app)
+    return captions[names.index(label)] if label in names else ""
+
+
+def page_tabs(app: AppTest) -> list[str]:
+    """Return the two top-level tabs.
+
+    ``app.tabs`` is flat and now also carries the comparison tabs nested
+    inside Compare, so the first two are the ones this is asking about.
+    """
+    return [tab.label for tab in app.tabs][:2]
+
+
 def text_of(app: AppTest) -> str:
     """Return everything the page rendered as text, for coarse assertions."""
     parts = [element.value for element in app.markdown]
@@ -166,18 +196,72 @@ def test_selecting_a_dataset_opens_the_tabs() -> None:
 
 def test_the_sidebar_describes_what_was_loaded() -> None:
     app = shared(COUPLED)
-    described = app.sidebar.dataframe[0].value
 
     assert not app.exception
-    assert described["Ports"].tolist() == ["4"]
-    assert described["Points"].tolist() == ["200"]
+    assert loaded_files(app) == ["coupled_pair_30mm"]
+    assert "4 ports" in file_detail(app, "coupled_pair_30mm")
+    assert "200 points" in file_detail(app, "coupled_pair_30mm")
 
 
 def test_several_files_load_together() -> None:
     app = shared(IDEAL, LOSSY)
 
     assert not app.exception
-    assert len(app.sidebar.dataframe[0].value) == 2
+    assert loaded_files(app) == ["line_ideal_10mm", "line_lossy_10mm"]
+
+
+def test_the_file_list_appears_once_not_twice() -> None:
+    """The complaint: a loaded file was listed by the uploader and again below.
+
+    The uploader's own copy is hidden by the page's CSS, which a headless
+    test cannot see. What it can check is that the page itself draws exactly
+    one row per file.
+    """
+    app = shared(IDEAL, LOSSY)
+
+    assert len(loaded_files(app)) == 2
+    assert not app.sidebar.dataframe, "the list is rows now, and there is only one"
+
+
+def test_a_file_can_be_unloaded_from_the_list() -> None:
+    """Hiding the uploader's chips removed its remove button, so this replaces it."""
+    app = with_files(IDEAL, LOSSY)
+
+    after = app.button("unload_line_ideal_10mm").click().run()
+
+    assert not after.exception
+    assert loaded_files(after) == ["line_lossy_10mm"]
+
+
+def test_the_uploader_is_always_available() -> None:
+    """The way in must never be buried or disabled, whatever else is on screen."""
+    for app in (start(), shared(IDEAL, LOSSY)):
+        uploader = app.sidebar.get("file_uploader")
+        assert uploader, "the uploader is missing"
+
+
+def test_the_examples_and_the_credits_live_under_help() -> None:
+    """Neither earns permanent space at the top of the panel."""
+    app = start()
+    labels = [str(block.label) for block in app.sidebar.get("expander")]
+
+    assert any("Help" in label for label in labels)
+    assert len(app.sidebar.multiselect) == 1, "the picker moved into Help"
+
+
+def test_the_page_says_who_wrote_it_without_saying_it_constantly() -> None:
+    """Asked for, but not on screen the whole time: it sits inside Help."""
+    from si_toolkit import __author__, __repository__
+
+    app = start()
+    sidebar_text = " ".join(str(item.value) for item in app.sidebar.caption)
+    # text_of() reads the whole app, sidebar included, so the "not on the
+    # page" half of this has to look at the main area on its own.
+    main_text = " ".join(str(item.value) for item in [*app.main.markdown, *app.main.caption])
+
+    assert __author__ in sidebar_text
+    assert __repository__ in sidebar_text
+    assert __author__ not in main_text, "the credit should not be on the page itself"
 
 
 # -------------------------------------------------------------- analyze
@@ -567,7 +651,7 @@ def test_refreshing_redraws_without_losing_anything() -> None:
 
     assert not after.exception
     assert len(after.get("plotly_chart")) >= 1
-    assert len(after.sidebar.dataframe[0].value) == 1
+    assert loaded_files(after) == ["line_lossy_10mm"]
 
 
 def test_mixed_mode_checkboxes_start_collapsed() -> None:
@@ -612,7 +696,7 @@ def test_switching_language_keeps_the_loaded_files() -> None:
 
     result = app.button("language_pt").click().run()
 
-    assert len(result.sidebar.dataframe[0].value) == 2
+    assert len(loaded_files(result)) == 2
     assert len(result.get("plotly_chart")) >= 2
 
 
@@ -621,8 +705,8 @@ def test_switching_back_to_english_restores_the_labels() -> None:
 
     result = app.button("language_pt").click().run().button("language_en").click().run()
 
-    assert [tab.label for tab in result.tabs] == ["Analyze", "Compare"]
-    assert len(result.sidebar.dataframe[0].value) == 1
+    assert page_tabs(result) == ["Analyze", "Compare"]
+    assert loaded_files(result) == ["line_lossy_10mm"]
 
 
 def test_engineering_terms_are_not_translated() -> None:
@@ -659,7 +743,10 @@ def every_string_on_the_page(app: AppTest) -> list[str]:
         seen += [str(widget.label) for widget in group]
     for group in (app.button, app.get("download_button"), app.subheader, app.caption):
         seen += [str(getattr(widget, "label", getattr(widget, "value", ""))) for widget in group]
-    seen += [str(widget.value) for widget in app.markdown]
+    # The page injects its stylesheet through st.markdown, which puts a
+    # <style> block into the element tree. It renders nothing, so it is not
+    # text on the page and must not be scanned as though it were.
+    seen += [str(widget.value) for widget in app.markdown if "<style>" not in str(widget.value)]
 
     for frame in app.dataframe:
         seen += [str(column) for column in frame.value.columns]
@@ -730,13 +817,11 @@ def test_the_portuguese_page_still_speaks_the_engineering_vocabulary() -> None:
 def test_the_comparison_tabs_are_named_in_the_current_language() -> None:
     """A set created in English kept its English name across the switch."""
     app = with_files(MISMATCHED, LOSSY).button("set_add").click().run()
-    assert app.radio("active_set_id").options == ["Comparison 1", "Comparison 2"]
+    assert comparison_tabs(app) == ["Comparison 1", "Comparison 2"]
 
     portuguese = app.button("language_pt").click().run()
 
-    assert portuguese.radio("active_set_id").options == ["Comparação 1", "Comparação 2"]
-    # The selection is held by id, so it survives the renaming of its tab.
-    assert portuguese.radio("active_set_id").value == "2"
+    assert comparison_tabs(portuguese) == ["Comparação 1", "Comparação 2"]
 
 
 def headline_table(app: AppTest) -> pd.DataFrame:
@@ -778,73 +863,88 @@ def test_the_difference_panel_is_absent_when_there_is_nothing_to_show() -> None:
 # ------------------------------------------------------ comparison sets
 
 
+def comparison_tabs(app: AppTest) -> list[str]:
+    """Return the labels of the comparison tabs inside the Compare tab."""
+    return [tab.label for tab in app.tabs][2:]
+
+
 def test_one_comparison_set_exists_by_default() -> None:
     app = shared(IDEAL, LOSSY)
 
-    assert app.radio("active_set_id").options == ["Comparison 1"]
+    assert comparison_tabs(app) == ["Comparison 1"]
 
 
-def test_a_second_comparison_set_can_be_added_and_becomes_active() -> None:
+def test_a_second_comparison_opens_as_another_tab() -> None:
+    """A "+" beside the strip, as in a browser, rather than a New button."""
     app = with_files(IDEAL, LOSSY)
 
     after = app.button("set_add").click().run()
 
     assert not after.exception
-    assert after.radio("active_set_id").options == ["Comparison 1", "Comparison 2"]
-    assert after.radio("active_set_id").value == "2"
+    assert comparison_tabs(after) == ["Comparison 1", "Comparison 2"]
 
 
 def test_each_set_keeps_its_own_files_and_parameters() -> None:
-    """The point of several sets: holding two comparisons side by side."""
+    """The point of several comparisons: holding two side by side.
+
+    Every tab's body is rendered on every run - Streamlit leaves the
+    switching to the browser - so both sets' widgets exist at once and can be
+    read in the same pass.
+    """
     app = with_files(IDEAL, LOSSY, MISMATCHED)
     app = app.button("set_add").click().run()
 
     app = app.checkbox("compare_param_2_S11").set_value(True).run()
     app = (
         app.multiselect("compare_files_2")
-        .set_value(
-            [
-                "line_ideal_10mm",
-                "line_mismatched_50mm",
-            ]
-        )
+        .set_value(["line_ideal_10mm", "line_mismatched_50mm"])
         .run()
     )
-    second = trace_names(app)
 
-    first = trace_names(app.radio("active_set_id").set_value("1").run())
+    assert app.checkbox("compare_param_2_S11").value is True
+    assert app.checkbox("compare_param_1_S11").value is False, "set 1 must be untouched"
+    assert app.multiselect("compare_files_1").value == [
+        "line_ideal_10mm",
+        "line_lossy_10mm",
+    ]
 
-    assert any("S11" in name for name in second)
-    assert any("line_mismatched_50mm" in name for name in second)
-    assert not any("S11" in name for name in first), "set 1 must be untouched"
-    assert any("line_lossy_10mm" in name for name in first)
 
-
-def test_switching_sets_does_not_reset_the_selection() -> None:
-    """The reason this is a radio and not st.tabs.
-
-    Streamlit rebuilds tabs on every rerun and snaps back to the first, so a
-    control inside a later tab would bounce the user away on every click.
-    """
+def test_every_comparison_draws_its_own_chart() -> None:
+    """Two tabs, two charts, each showing what its own set was told to show."""
     app = with_files(IDEAL, LOSSY).button("set_add").click().run()
 
-    after = app.checkbox("compare_param_2_S11").set_value(True).run()
+    app = app.checkbox("compare_param_2_S11").set_value(True).run()
 
-    assert after.radio("active_set_id").value == "2"
-    assert after.checkbox("compare_param_2_S11").value is True
+    assert not app.exception
+    # Analyze draws one; each comparison draws one more.
+    assert len(app.get("plotly_chart")) >= 3
 
 
-def test_a_set_can_be_deleted() -> None:
+def test_a_comparison_is_closed_from_its_own_tab() -> None:
+    """An "x" on the comparison itself, rather than a Delete button beside it."""
     app = with_files(IDEAL, LOSSY).button("set_add").click().run()
+    assert comparison_tabs(app) == ["Comparison 1", "Comparison 2"]
 
-    after = app.button("set_delete").click().run()
+    after = app.button("set_close_2").click().run()
 
     assert not after.exception
-    assert after.radio("active_set_id").options == ["Comparison 1"]
+    assert comparison_tabs(after) == ["Comparison 1"]
 
 
-def test_the_last_set_cannot_be_deleted() -> None:
-    """Removing the only comparison would leave the tab with nothing in it."""
+def test_the_last_comparison_has_no_close_control() -> None:
+    """Closing the only one would leave the tab with nothing in it."""
     app = shared(IDEAL, LOSSY)
 
-    assert app.button("set_delete").disabled is True
+    assert comparison_tabs(app) == ["Comparison 1"]
+    assert not any(str(widget.key).startswith("set_close_") for widget in app.button)
+
+
+def test_closing_a_comparison_forgets_its_configuration() -> None:
+    """A closed comparison must not leave its settings behind to be inherited."""
+    app = with_files(IDEAL, LOSSY).button("set_add").click().run()
+    app = app.checkbox("compare_param_2_S11").set_value(True).run()
+    assert "2" in app.session_state.get("comparison_config", {})
+
+    after = app.button("set_close_2").click().run()
+
+    assert "2" not in after.session_state.get("comparison_config", {})

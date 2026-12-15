@@ -366,3 +366,94 @@ http://localhost:8501. Still open from earlier sessions: the physical-length
 consistency check (compare delay-derived electrical length against a measured
 length), ripple decomposition, and the fact that CI has never executed because
 nothing has been pushed.
+
+---
+
+## 2026-12-15 (later) — the Compare tab reworked, and the interface rearranged
+
+**Status.** All of Kris's interface notes from this session are implemented.
+Nothing pushed; no remote.
+
+### The reported defect: "it keeps refreshing the data when I switch"
+
+Reproduced before touching anything. Driving the page headless showed
+`compare_param_1_S11` going from `True` to **`None`** the moment a second
+comparison was created: Streamlit discards the state of every widget it did
+not instantiate during a run, and the set that is not on screen is exactly
+that. Coming back to it, the widget was rebuilt from its default. The
+per-set widget keys added earlier were never enough on their own.
+
+Two changes fixed it, and the second made the first structural:
+
+1. **Each set's configuration lives in ordinary session state**
+   (`comparison_config[set_id]`), and the widgets are seeded from it and
+   write back to it on every render. Session state that is not widget state
+   is not collected.
+2. **The comparisons became real `st.tabs`.** Streamlit renders every tab's
+   body and lets the browser do the switching, so moving between comparisons
+   now costs no round trip at all and every set's widgets exist on every run.
+
+Measured before optimising: `compare_networks` is 0.19-0.25 ms and
+`interpret_comparison` 0.32 ms, so rendering all sets every run is free and
+no caching was added. The complaint was state loss, not speed.
+
+### Two further defects found while reviewing the tab
+
+- **The written reading described only the first parameter.** Ticking S11 and
+  S21 drew both and then discussed one of them without saying which. It now
+  reads every comparison, and names the parameter in the topic when more than
+  one is shown.
+- **The downloads silently handed over `specs[0]`.** A CSV holds one
+  parameter; which one is now chosen explicitly and named on the button.
+
+### Interface changes asked for
+
+- **Sidebar.** The uploader is first and never disabled. One list of loaded
+  files, each row with its own ✕ - needed because hiding the uploader's own
+  copy of the names removes its per-file remove button. Example datasets,
+  the conventions note and the credits moved into a collapsed **Help**
+  expander. Smaller type and tighter rows.
+- **Top row.** Deploy is hidden by CSS and the page's first row pulled up
+  into the corner it held: there is no supported way to put a widget inside
+  Streamlit's own toolbar.
+- **The flags were never wrong.** The buttons already carried U+1F1FA U+1F1F8
+  and U+1F1E7 U+1F1F7. *Windows ships no flag glyphs in Segoe UI Emoji*, so
+  it draws the regional indicator pairs as the letters they are built from -
+  "US" and "BR". No emoji can fix that, so the flags are now inline SVG
+  painted over the buttons by CSS. The buttons stay ordinary widgets, so the
+  headless tests still click them.
+- **S11 S22 S21 S12 on one row.** They were split into a Reflection block and
+  a Transmission block with separate captions and separate column grids.
+  They are all parameters of the same two-port; one row says so.
+- **Credits** sit in Help, not on the page.
+
+### New: `src/si_toolkit/gui/styling.py`
+
+All the CSS in one place, with the flags. Every rule is cosmetic by
+construction, so a selector a future Streamlit renames costs appearance and
+never function.
+
+**Two of its selectors were wrong when first written** - `stFileUploaderFile`
+and `stAppViewBlockContainer` are not test ids Streamlit 1.68 emits - and
+nothing failed, because `AppTest` renders an element tree and not a browser.
+`tests/test_styling.py` now checks every hook against the installed
+front-end bundle, which is what a dependency bump will fail on. The rule that
+hides the uploader's file names is written as "the siblings after the drop
+zone" so that the drop zone is the selector's anchor and can never be the
+thing hidden: worst case the rule matches nothing.
+
+### Known limitation, reported rather than hidden
+
+Streamlit rebuilds the tab strip whenever the number of tabs changes, and a
+rebuilt strip opens on its first tab. **Adding or closing a comparison
+therefore returns the view to the first one.** There is no supported way to
+set the open tab from Python. Ordinary switching between existing tabs is
+unaffected and costs nothing.
+
+### Tests
+
+`tests/test_usage_journeys.py` is new: whole sessions driven the way the page
+is actually used, because the defects that survive unit tests are the ones
+that only appear in sequence. `tests/test_styling.py` is new. The GUI tests
+were migrated off the radio strip and the sidebar dataframe, both of which
+are gone.

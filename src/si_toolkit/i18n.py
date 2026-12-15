@@ -112,7 +112,17 @@ _TEXT: dict[str, dict[Language, str]] = {
         "en": "The file extension declares the port count, so keep the original name.",
         "pt": "A extensão declara o número de portas, então mantenha o nome original.",
     },
-    "sidebar.loaded": {"en": "Loaded", "pt": "Carregados"},
+    "sidebar.loaded": {"en": "Loaded files", "pt": "Arquivos carregados"},
+    "sidebar.loaded_empty": {
+        "en": "No file loaded yet.",
+        "pt": "Nenhum arquivo carregado ainda.",
+    },
+    "sidebar.unload": {"en": "Unload this file", "pt": "Descarregar este arquivo"},
+    "sidebar.file_summary": {
+        "en": "{ports} ports · {points} points · {start}-{stop} GHz · {z0} Ω",
+        "pt": "{ports} portas · {points} pontos · {start}-{stop} GHz · {z0} Ω",
+    },
+    "sidebar.help": {"en": "Help and examples", "pt": "Ajuda e exemplos"},
     "sidebar.chart_size": {"en": "Chart size", "pt": "Tamanho do gráfico"},
     "sidebar.height": {"en": "Height", "pt": "Altura"},
     "sidebar.height_exact": {"en": "Set height exactly", "pt": "Definir altura exata"},
@@ -163,15 +173,15 @@ _TEXT: dict[str, dict[Language, str]] = {
     "control.points": {"en": "{label} — {points} points", "pt": "{label} — {points} pontos"},
     # ---------------------------------------------------- comparison sets
     "sets.strip": {"en": "Comparison", "pt": "Comparação"},
-    "sets.add": {"en": "+ New", "pt": "+ Nova"},
+    "sets.add": {"en": "+", "pt": "+"},
     "sets.add_help": {
         "en": "Hold another comparison alongside this one, with its own files and parameters.",
         "pt": "Mantenha outra comparação ao lado desta, com seus próprios arquivos e parâmetros.",
     },
-    "sets.delete": {"en": "Delete", "pt": "Excluir"},
-    "sets.delete_help": {
-        "en": "Remove the comparison shown. The last one cannot be removed.",
-        "pt": "Remove a comparação exibida. A última não pode ser removida.",
+    "sets.close": {"en": "✕", "pt": "✕"},
+    "sets.close_help": {
+        "en": "Close this comparison. The last one cannot be closed.",
+        "pt": "Fecha esta comparação. A última não pode ser fechada.",
     },
     "sets.default_name": {"en": "Comparison", "pt": "Comparação"},
     # ------------------------------------------------------------ compare
@@ -219,6 +229,10 @@ _TEXT: dict[str, dict[Language, str]] = {
         "pt": "Tabela, com vazios onde um arquivo não tem amostra",
     },
     "compare.csv": {"en": "Comparison table (CSV)", "pt": "Tabela de comparação (CSV)"},
+    "compare.download_for": {
+        "en": "Parameter to download",
+        "pt": "Parâmetro para baixar",
+    },
     "compare.csv_help": {
         "en": "One row per frequency any file sampled, with empty cells where that "
         "file has no sample.",
@@ -303,6 +317,21 @@ _TEXT: dict[str, dict[Language, str]] = {
         "are reported; the full matrix is in the CSV export",
         "pt": "a rede tem {ports} portas, então apenas os caminhos excitados pela "
         "porta 1 são reportados; a matriz completa está na exportação em CSV",
+    },
+    # ------------------------------------------------------------- about
+    "about.heading": {"en": "About", "pt": "Sobre"},
+    "about.author": {"en": "Developed by {author}.", "pt": "Desenvolvido por {author}."},
+    "about.repository": {"en": "Source code", "pt": "Código-fonte"},
+    "about.purpose": {
+        "en": "A Touchstone analysis toolkit: S-parameters, return and insertion "
+        "loss, group delay, mixed-mode conversion and comparison between networks. "
+        "The same library backs the `si-tool` command line, so a figure read here "
+        "and a figure written from a script are the same number.",
+        "pt": "Uma ferramenta de análise de arquivos Touchstone: parâmetros S, "
+        "return loss e insertion loss, group delay, conversão mixed-mode e "
+        "comparação entre redes. A mesma biblioteca sustenta a linha de comando "
+        "`si-tool`, então um valor lido aqui e um valor escrito por um script são "
+        "o mesmo número.",
     },
     # ---------------------------------------------------- written reading
     "reading.device": {"en": "Reading of this device", "pt": "Leitura deste dispositivo"},

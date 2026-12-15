@@ -19,15 +19,18 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 import streamlit as st
 
-from si_toolkit import __version__
+from si_toolkit import __author__, __repository__, __version__
 from si_toolkit.errors import SIToolkitError
 from si_toolkit.gui import state
 from si_toolkit.gui.i18n import DEFAULT_LANGUAGE, LANGUAGES, Language, translate
+from si_toolkit.gui.styling import PAGE_CSS
 from si_toolkit.parsing import parse_pairs
 from si_toolkit.report.exporters import (
     comparison_to_dataframe,
@@ -163,55 +166,170 @@ def _top_controls() -> None:
 # --------------------------------------------------------------- sidebar
 
 
-def _sidebar() -> tuple[list[NetworkFile], int, float]:
-    """Render the file panel and the chart size controls."""
-    st.sidebar.title(_t("app.title"))
-    st.sidebar.caption(_t("app.version", version=__version__))
+def _unload_file(label: str) -> None:
+    """Drop one file from the session, whichever way it got there.
 
+    A sample is unloaded by taking it out of the picker's own selection. An
+    upload cannot be taken out of the uploader - Streamlit owns that widget's
+    value - so its identity is remembered as dismissed instead, and the
+    loader skips it. The identity is name *and* size, so uploading a changed
+    file of the same name brings it back rather than silently staying hidden.
+    """
+    samples = list(st.session_state.get("sample_files", []))
+    remaining = [name for name in samples if Path(name).stem != label]
+    if len(remaining) != len(samples):
+        st.session_state["sample_files"] = remaining
+        return
+
+    dismissed = set(st.session_state.get("dismissed_uploads", set()))
+    dismissed.add(label)
+    st.session_state["dismissed_uploads"] = dismissed
+
+
+def _loaded_files() -> list[state.LoadOutcome]:
+    """Load everything the session asks for, samples and uploads alike."""
     outcomes: list[state.LoadOutcome] = []
 
     samples = state.sample_datasets()
-    if samples:
-        chosen = st.sidebar.multiselect(
-            _t("sidebar.samples"),
-            options=[path.name for path in samples],
-            default=[],
-            # Without a key the widget is identified by its label, so changing
-            # language would discard everything the user had loaded.
-            key="sample_files",
-            help=_t("sidebar.samples_help"),
-        )
-        by_name = {path.name: path for path in samples}
-        outcomes += [_load_sample(str(by_name[name])) for name in chosen]
-    else:
-        st.sidebar.caption(_t("sidebar.samples_missing"))
+    by_name = {path.name: path for path in samples}
+    for name in st.session_state.get("sample_files", []):
+        if name in by_name:
+            outcomes.append(_load_sample(str(by_name[name])))
 
-    uploaded = st.sidebar.file_uploader(
+    dismissed = set(st.session_state.get("dismissed_uploads", set()))
+    for item in st.session_state.get("uploaded_files", None) or []:
+        if f"{item.name}:{item.size}" in dismissed:
+            continue
+        outcomes.append(_load_upload(item.name, item.getvalue()))
+    return outcomes
+
+
+def _file_list(outcomes: list[state.LoadOutcome]) -> None:
+    """Show one list of what is loaded, with a way to unload each entry.
+
+    One list, not two. The uploader draws its own copy of the file names it
+    is holding; that copy is hidden by the page's CSS, because this list says
+    everything it said and also says how many ports, how many points and over
+    what span - and because seeing the same file twice under two headings was
+    the thing being complained about.
+    """
+    if not outcomes:
+        st.sidebar.caption(_t("sidebar.loaded_empty"))
+        return
+
+    for outcome in outcomes:
+        network = outcome.network
+        if network is None:
+            continue
+
+        remove, detail = st.sidebar.columns([0.13, 1])
+        with remove:
+            # Uploads are dismissed by name and size; samples by their stem.
+            handle = (
+                network.label
+                if any(Path(name).stem == network.label for name in _sample_names())
+                else f"{network.path.name}:{_upload_size(network.label)}"
+            )
+            st.button(
+                "✕",
+                key=f"unload_{network.label}",
+                help=_t("sidebar.unload"),
+                on_click=_unload_file,
+                args=(handle,),
+            )
+        with detail:
+            frequency = network.frequency
+            st.markdown(f"**{network.label}**")
+            st.caption(
+                _t(
+                    "sidebar.file_summary",
+                    ports=network.n_ports,
+                    points=frequency.n_points,
+                    start=f"{frequency.start_hz / 1e9:g}",
+                    stop=f"{frequency.stop_hz / 1e9:g}",
+                    z0=f"{network.reference_impedance.flat[0].real:g}",
+                )
+            )
+
+
+def _sample_names() -> list[str]:
+    """Return the example datasets currently selected."""
+    return [str(name) for name in st.session_state.get("sample_files", [])]
+
+
+def _upload_size(label: str) -> int:
+    """Return the byte size of a loaded upload, for identifying it later."""
+    for item in st.session_state.get("uploaded_files", None) or []:
+        if Path(item.name).stem == label:
+            return int(item.size)
+    return 0
+
+
+def _help_panel() -> None:
+    """Offer the example datasets, the conventions and the credits, folded away.
+
+    All three are things a user wants once and then stops wanting, so none of
+    them earns permanent space at the top of a panel whose job is to show
+    what is loaded.
+    """
+    with st.sidebar.expander(_t("sidebar.help"), expanded=False):
+        samples = state.sample_datasets()
+        if samples:
+            st.multiselect(
+                _t("sidebar.samples"),
+                options=[path.name for path in samples],
+                default=[],
+                # Without a key the widget is identified by its label, so
+                # changing language would discard everything already loaded.
+                key="sample_files",
+                help=_t("sidebar.samples_help"),
+            )
+        else:
+            st.caption(_t("sidebar.samples_missing"))
+
+        st.divider()
+        st.caption(_t("app.conventions"))
+
+        st.divider()
+        st.markdown(f"**{_t('about.heading')}**")
+        st.caption(_t("about.purpose"))
+        st.caption(_t("about.author", author=__author__))
+        st.caption(
+            f"[{_t('about.repository')}]({__repository__})"
+            f" · {_t('app.version', version=__version__)}"
+        )
+
+
+def _sidebar() -> tuple[list[NetworkFile], int, float]:
+    """Render the file panel and the chart size controls.
+
+    Order matters here. The way in - the uploader - is first and is never
+    disabled, so opening another file is always one click away whatever else
+    is on screen. Then what is loaded. Then how it is drawn. The examples and
+    the credits are folded into Help at the bottom.
+    """
+    st.sidebar.title(_t("app.title"))
+
+    st.sidebar.file_uploader(
         _t("sidebar.upload"),
         type=["s1p", "s2p", "s3p", "s4p"],
         accept_multiple_files=True,
         key="uploaded_files",
         help=_t("sidebar.upload_help"),
     )
-    for item in uploaded or []:
-        outcomes.append(_load_upload(item.name, item.getvalue()))
 
+    outcomes = _loaded_files()
     for outcome in outcomes:
         if outcome.error is not None:
             st.sidebar.error(f"**{outcome.name}**\n\n{outcome.error}")
 
     networks = [outcome.network for outcome in outcomes if outcome.network is not None]
 
-    if networks:
-        st.sidebar.divider()
-        st.sidebar.subheader(_t("sidebar.loaded"))
-        st.sidebar.dataframe(
-            pd.DataFrame([state.describe(network, language=_language()) for network in networks]),
-            hide_index=True,
-            width="stretch",
-        )
+    st.sidebar.subheader(_t("sidebar.loaded"))
+    _file_list(outcomes)
 
     height, width = _size_controls()
+    _help_panel()
     return networks, height, width
 
 
@@ -283,51 +401,57 @@ def _download_png(figure: Figure, *, name: str, key: str) -> None:
     )
 
 
-def _group_parameters(
-    specs: list[ParameterSpec],
-) -> list[tuple[str, list[ParameterSpec], bool]]:
-    """Split parameters into the groups an engineer thinks in.
-
-    Returns ``(title, specs, collapsed)``. Mixed-mode starts collapsed because
-    a four-port offers sixteen of them, which would bury the single-ended ones.
-    """
-    reflection = [spec for spec in specs if spec.mode is None and spec.m == spec.n]
-    transmission = [spec for spec in specs if spec.mode is None and spec.m != spec.n]
-    mixed = [spec for spec in specs if spec.mode is not None]
-    return [
-        (_t("control.reflection"), reflection, False),
-        (_t("control.transmission"), transmission, False),
-        (_t("control.mixed_mode"), mixed, True),
-    ]
-
-
 def _parameter_checkboxes(
-    network: NetworkFile, *, key: str, default: list[str] | None = None, columns: int = 2
+    network: NetworkFile, *, key: str, default: list[str] | None = None, columns: int = 4
 ) -> list[ParameterSpec]:
-    """Offer every parameter as a checkbox, grouped by kind.
+    """Offer every parameter as a checkbox, on as few rows as possible.
 
-    Each box is one click that toggles exactly what it says, and the whole
-    selection is visible at once without opening a dropdown. Streamlit reruns
-    the script on every click, so the chart follows immediately.
+    The single-ended parameters - S11, S22, S21, S12 - go on one row. They
+    used to be split into a "Reflection" block and a "Transmission" block
+    with their own captions and their own column grids, which pushed four
+    boxes across four widely spaced cells and made the group hard to read at
+    a glance. They are all S-parameters of the same two-port; one row says so.
+
+    Mixed-mode stays folded away, because a four-port offers sixteen of them
+    and they would bury the four that are wanted most of the time.
     """
     specs = state.available_parameters(network)
-    preset = set(default or ["S21"])
+    # ``[]`` means the user cleared every box; only ``None`` means "no
+    # preference expressed", so the two cannot collapse into one.
+    preset = set(["S21"] if default is None else default)
     chosen: list[ParameterSpec] = []
 
-    for title, group, collapsed in _group_parameters(specs):
-        if not group:
-            continue
-        container = st.expander(title, expanded=False) if collapsed else st.container()
-        with container:
-            if not collapsed:
-                st.caption(title)
-            cells = st.columns(min(columns, len(group)))
-            for index, spec in enumerate(group):
-                with cells[index % len(cells)]:
-                    if st.checkbox(
-                        spec.label, value=spec.label in preset, key=f"{key}_{spec.label}"
-                    ):
-                        chosen.append(spec)
+    single = [spec for spec in specs if spec.mode is None]
+    mixed = [spec for spec in specs if spec.mode is not None]
+
+    with st.container(key=f"siparams_{key}"):
+        chosen += _checkbox_grid(single, key=key, preset=preset, columns=columns)
+
+        if mixed:
+            with st.expander(_t("control.mixed_mode"), expanded=False):
+                chosen += _checkbox_grid(mixed, key=key, preset=preset, columns=columns)
+
+    # Returned in the order the parameters are offered, so a chart's legend
+    # and the list of downloads read in the same order as the boxes above.
+    order = [spec.label for spec in specs]
+    return sorted(chosen, key=lambda spec: order.index(spec.label))
+
+
+def _checkbox_grid(
+    specs: list[ParameterSpec], *, key: str, preset: set[str], columns: int
+) -> list[ParameterSpec]:
+    """Lay a group of parameters out in rows of ``columns`` checkboxes."""
+    chosen: list[ParameterSpec] = []
+    if not specs:
+        return chosen
+
+    for row_start in range(0, len(specs), columns):
+        row = specs[row_start : row_start + columns]
+        cells = st.columns(columns)
+        for cell, spec in zip(cells, row, strict=False):
+            with cell:
+                if st.checkbox(spec.label, value=spec.label in preset, key=f"{key}_{spec.label}"):
+                    chosen.append(spec)
     return chosen
 
 
@@ -549,127 +673,145 @@ def _set_label(set_id: str, language: Language) -> str:
 
 
 def _add_comparison_set() -> None:
-    """Append a set and make it the active one.
+    """Open another comparison.
 
-    Run as a button callback rather than inline. Streamlit refuses to let a
-    widget's key be written once that widget has been instantiated, and
-    callbacks run before the widgets are built on the following rerun, which
-    is the only point at which ``active_set_id`` can be set.
+    Run as a button callback rather than inline, so the new set exists
+    before the tab strip that has to show it is built.
     """
     ids = list(st.session_state.get("comparison_sets", []))
     fresh = str(max((int(item) for item in ids), default=0) + 1)
     ids.append(fresh)
     st.session_state["comparison_sets"] = ids
-    st.session_state["active_set_id"] = fresh
 
 
-def _delete_comparison_set() -> None:
-    """Remove the set being shown, keeping at least one."""
+def _set_config(set_id: str) -> dict[str, Any]:
+    """Return one comparison set's stored configuration, creating it on demand.
+
+    Held in ordinary session state rather than left to the widgets. Streamlit
+    discards the state of any widget it did not instantiate during a run, so
+    the moment a set stops being the one on screen its files, parameters and
+    interpolation choice are collected - and the set reverts to its defaults
+    the next time it is opened. Keeping a plain dict beside the widgets and
+    seeding them from it on every render is what makes a set a place you can
+    leave and come back to.
+    """
+    configs: dict[str, dict[str, Any]] = st.session_state.setdefault("comparison_config", {})
+    return configs.setdefault(set_id, {})
+
+
+def _close_comparison_set(set_id: str) -> None:
+    """Close one comparison, keeping at least one open."""
     ids = list(st.session_state.get("comparison_sets", []))
     if len(ids) <= 1:
         return
 
-    remaining = [item for item in ids if item != st.session_state.get("active_set_id")]
+    remaining = [item for item in ids if item != set_id]
     if not remaining:
         return
 
+    st.session_state.get("comparison_config", {}).pop(set_id, None)
     st.session_state["comparison_sets"] = remaining
-    st.session_state["active_set_id"] = remaining[0]
-
-
-def _set_strip() -> str:
-    """Render the strip of comparison sets and return the active one's id.
-
-    A horizontal radio rather than ``st.tabs``: Streamlit rebuilds tabs on
-    every rerun and snaps back to the first, so a control inside the third tab
-    would bounce the user to the first on every click. This reads like a tab
-    strip and keeps its place.
-    """
-    ids = _comparison_sets()
-    language = _language()
-
-    strip, add, remove = st.columns([6, 1, 1])
-
-    with strip:
-        chosen = str(
-            st.radio(
-                _t("sets.strip"),
-                options=ids,
-                horizontal=True,
-                format_func=lambda set_id: _set_label(set_id, language),
-                key="active_set_id",
-                label_visibility="collapsed",
-            )
-        )
-
-    with add:
-        st.button(
-            _t("sets.add"),
-            key="set_add",
-            width="stretch",
-            help=_t("sets.add_help"),
-            on_click=_add_comparison_set,
-        )
-
-    with remove:
-        st.button(
-            _t("sets.delete"),
-            key="set_delete",
-            width="stretch",
-            disabled=len(ids) == 1,
-            help=_t("sets.delete_help"),
-            on_click=_delete_comparison_set,
-        )
-
-    return chosen if chosen in ids else ids[0]
 
 
 def _compare_tab(networks: list[NetworkFile], height: int, width: float) -> None:
-    """Overlay parameters across files, with interpolation offered, not demanded."""
+    """Overlay parameters across files, with interpolation offered, not demanded.
+
+    The comparisons are real tabs now rather than a strip of radio buttons.
+    Streamlit renders every tab's body and lets the browser do the switching,
+    which has two consequences worth having: moving between comparisons costs
+    no round trip at all, and every set's widgets exist on every run, so none
+    of them can have its state collected while it is out of sight.
+
+    One quirk comes with that. Streamlit rebuilds the tab strip whenever the
+    number of tabs changes, and a rebuilt strip opens on its first tab - so
+    adding or closing a comparison returns the view to the first one. There
+    is no supported way to set the open tab from Python.
+    """
     if len(networks) < _MIN_FILES_TO_COMPARE:
         st.info(_t("compare.need_two_files"))
         return
 
-    active = _set_strip()
-    _compare_set(networks, height, width, set_id=active)
+    ids = _comparison_sets()
+    language = _language()
+
+    strip, add = st.columns([10, 1])
+    with strip:
+        tabs = st.tabs([_set_label(set_id, language) for set_id in ids])
+    with add:
+        st.button(
+            _t("sets.add"),
+            key="set_add",
+            help=_t("sets.add_help"),
+            on_click=_add_comparison_set,
+        )
+
+    for set_id, tab in zip(ids, tabs, strict=True):
+        with tab:
+            _compare_set(networks, height, width, set_id=set_id)
 
 
 def _compare_set(networks: list[NetworkFile], height: int, width: float, *, set_id: str) -> None:
     """Render one comparison set.
 
-    Every widget key carries the set id, so each set keeps its own files,
-    parameters and interpolation choice without any of that being copied into
-    session state by hand: Streamlit already stores a widget's value under its
-    key, and a per-set key is all the separation needed.
+    Each widget carries the set id in its key, so two sets never share one,
+    and each is seeded from - and writes back to - the set's stored
+    configuration. The widget keys alone are not enough: Streamlit collects
+    the state of every widget it did not draw this run, which is all of them
+    for the set the user just left.
     """
+    config = _set_config(set_id)
     labels = [network.label for network in networks]
+
+    if len(_comparison_sets()) > 1:
+        _, closer = st.columns([14, 1])
+        with closer:
+            st.button(
+                _t("sets.close"),
+                key=f"set_close_{set_id}",
+                help=_t("sets.close_help"),
+                on_click=_close_comparison_set,
+                args=(set_id,),
+            )
+
     files, options = st.columns([3, 1])
 
     with files:
+        # A file that has since been unloaded cannot be offered again, so the
+        # stored choice is filtered against what is actually present.
+        remembered = [label for label in config.get("files", labels[:2]) if label in labels]
         chosen = st.multiselect(
             _t("compare.files"),
             options=labels,
-            default=labels[:2],
+            default=remembered or labels[:2],
             key=f"compare_files_{set_id}",
         )
+    config["files"] = list(chosen)
+
+    with options:
+        interpolate = bool(
+            st.checkbox(
+                _t("compare.interpolate"),
+                value=bool(config.get("interpolate", False)),
+                key=f"compare_interpolate_{set_id}",
+                help=_t("compare.interpolate_help"),
+            )
+        )
+    config["interpolate"] = interpolate
+
     if len(chosen) < _MIN_FILES_TO_COMPARE:
         st.info(_t("compare.choose_two"))
         return
 
     selected = [networks[labels.index(label)] for label in chosen]
 
-    with options:
-        interpolate = bool(
-            st.checkbox(
-                _t("compare.interpolate"),
-                key=f"compare_interpolate_{set_id}",
-                help=_t("compare.interpolate_help"),
-            )
-        )
-
     specs = _parameter_checkboxes(
-        selected[0], key=f"compare_param_{set_id}", default=["S21"], columns=4
+        selected[0],
+        key=f"compare_param_{set_id}",
+        default=config.get("params", ["S21"]),
+        columns=4,
     )
+    config["params"] = [spec.label for spec in specs]
+
     if not specs:
         st.info(_t("control.pick_one"))
         return
@@ -686,17 +828,36 @@ def _compare_set(networks: list[NetworkFile], height: int, width: float, *, set_
         return
 
     figure = interactive.comparison_figure(comparisons, height=height)
+    # The overlap is a property of the frequency grids, not of the parameter,
+    # so any of the comparisons answers for all of them.
     overlap = comparisons[0].overlap_hz
     if overlap is not None and not comparisons[0].aligned:
         interactive.shaded_band(figure, overlap[0] / 1e9, overlap[1] / 1e9)
     _show_chart(figure, width, key=f"compare_chart_{set_id}")
 
     _compare_status(comparisons)
-    _observations_panel(
-        state.interpret_comparison(comparisons[0], language=_language()),
-        title=_t("reading.comparison"),
-    )
-    _compare_downloads(comparisons[0], specs[0], set_id=set_id)
+    _observations_panel(_compare_reading(comparisons), title=_t("reading.comparison"))
+    _compare_downloads(comparisons, set_id=set_id)
+
+
+def _compare_reading(comparisons: list[Comparison]) -> list[Any]:
+    """Return the written reading of every parameter being compared.
+
+    Reading only the first one used to leave the chart showing S11 and S21
+    while the sentences underneath discussed one of them without saying
+    which. When more than one is on the chart the topic names the parameter,
+    so two findings about two parameters cannot be read as one about both.
+    """
+    language = _language()
+    reading: list[Any] = []
+
+    for comparison in comparisons:
+        observations = state.interpret_comparison(comparison, language=language)
+        if len(comparisons) > 1:
+            name = comparison.reference.name
+            observations = [replace(item, topic=f"{item.topic} · {name}") for item in observations]
+        reading += observations
+    return reading
 
 
 def _compare_status(comparisons: list[Comparison]) -> None:
@@ -724,23 +885,46 @@ def _compare_status(comparisons: list[Comparison]) -> None:
         st.warning(_t("compare.no_difference"))
 
 
-def _compare_downloads(comparison: Comparison, spec: ParameterSpec, *, set_id: str) -> None:
-    """Offer the comparison as data and as a fixed image."""
+def _compare_downloads(comparisons: list[Comparison], *, set_id: str) -> None:
+    """Offer one comparison as data and as a fixed image.
+
+    A CSV and a PNG each hold a single parameter, so when several are on the
+    chart the one being downloaded is named and chosen rather than silently
+    taken to be the first. Previously the buttons handed over whichever
+    parameter happened to come first with nothing on them to say so.
+    """
+    names = [item.reference.name for item in comparisons]
+
+    if len(comparisons) > 1:
+        picked = str(
+            st.selectbox(
+                _t("compare.download_for"),
+                options=names,
+                key=f"compare_download_for_{set_id}",
+            )
+        )
+    else:
+        picked = names[0]
+
+    comparison = comparisons[names.index(picked)]
     frame = comparison_to_dataframe(comparison)
+
     first, second = st.columns(2)
     with first:
         st.download_button(
-            _t("compare.csv"),
+            f"{_t('compare.csv')} — {picked}",
             data=frame.to_csv(index=False, float_format="%.9g").encode("utf-8"),
-            file_name=f"comparison_{spec.label}.csv",
+            file_name=f"comparison_{picked}.csv",
             mime="text/csv",
             help=_t("compare.csv_help"),
             key=f"compare_csv_{set_id}",
         )
     with second:
-        _download_png(
-            plot_comparison(comparison),
-            name=f"comparison_{spec.label}.png",
+        st.download_button(
+            f"{_t('export.chart')} — {picked}",
+            data=_figure_bytes(plot_comparison(comparison)),
+            file_name=f"comparison_{picked}.png",
+            mime="image/png",
             key=f"compare_png_{set_id}",
         )
 
@@ -795,6 +979,10 @@ def _report_archive(network: NetworkFile) -> bytes:
 def main() -> None:
     """Render the whole page."""
     st.set_page_config(page_title="Signal Integrity Toolkit", page_icon="〜", layout="wide")
+    # Cosmetics only, and deliberately so: every rule in here changes how
+    # the page looks and none of them changes what it does, so a selector
+    # that a future Streamlit release renames costs appearance, not function.
+    st.markdown(PAGE_CSS, unsafe_allow_html=True)
 
     _top_controls()
     networks, height, width = _sidebar()
