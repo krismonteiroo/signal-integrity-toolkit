@@ -43,6 +43,7 @@ __all__ = [
     "plot_group_delay",
     "plot_magnitude",
     "plot_phase",
+    "plot_tdr",
     "save_figure",
 ]
 
@@ -293,6 +294,41 @@ def plot_comparison(comparison: Comparison, *, title: str | None = None) -> Figu
         ylabel="Difference (dB)",
         legend=True,
     )
+    figure.tight_layout()
+    return figure
+
+
+def plot_tdr(
+    profiles: Sequence[tuple[str, object]],
+    *,
+    eps_eff: float,
+    title: str | None = None,
+) -> Figure:
+    """Plot impedance profiles over distance, for the PNG export.
+
+    The same traces the interactive chart draws; a file wants a fixed image.
+    """
+    from si_toolkit.core.tdr import TdrProfile, distance_m
+
+    figure = _new_figure()
+    axes = figure.subplots()
+    z0 = 50.0
+    for label, profile in profiles:
+        assert isinstance(profile, TdrProfile)
+        z0 = profile.z0_ohm
+        axes.plot(
+            distance_m(profile.time_s, eps_eff) * 1e3,
+            profile.z_ohm,
+            linestyle="--" if profile.gated else "-",
+            label=label,
+        )
+    axes.axhline(z0, linewidth=0.8, color="0.4", linestyle=":")
+    axes.set_xlabel("Distance (mm)")
+    axes.set_ylabel("Impedance (ohm)")
+    if title:
+        axes.set_title(title)
+    axes.grid(True, alpha=0.3)
+    axes.legend(loc="best", fontsize=8)
     figure.tight_layout()
     return figure
 

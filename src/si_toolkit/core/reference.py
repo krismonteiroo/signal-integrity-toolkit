@@ -80,6 +80,7 @@ __all__ = [
     "coupled_pair_network",
     "propagation_constant",
     "shunt_stub_network",
+    "stepped_line_network",
     "termination_network",
     "uniform_line_network",
     "uniform_line_s",
@@ -335,6 +336,76 @@ def termination_network(
     gamma = (z_load - z_0) / (z_load + z_0)
     s = np.full((len(f_hz), 1, 1), gamma, dtype=np.complex128)
     return _network(f_hz, s, z_0=z_0, name=name)
+
+
+def stepped_line_network(
+    f_hz: FloatArray,
+    sections: Sequence[tuple[float, float]],
+    *,
+    eps_eff: float,
+    z_0: float = 50.0,
+    tan_delta: float = 0.0,
+    name: str = "stepped",
+) -> skrf.Network:
+    r"""Build a cascade of uniform line sections of differing impedance.
+
+    The reference structure for TDR: each ``(z_c, length_m)`` section is an
+    ideal line, cascaded by multiplying ABCD matrices, so the impedance
+    profile a correct TDR must recover is exactly the list of sections. The
+    ABCD of one lossless-dielectric section is the textbook
+
+    .. math::
+
+        egin{pmatrix} \cosh\gamma\ell & Z_c\sinh\gamma\ell \
+        \sinh(\gamma\ell)/Z_c & \cosh\gamma\ell \end{pmatrix}
+
+    (Pozar ch. 4), and the cascade is their ordered product.
+
+    Parameters
+    ----------
+    f_hz
+        Frequency axis in hertz.
+    sections
+        Ordered ``(characteristic impedance ohm, length m)`` pairs, port 1
+        first.
+    eps_eff
+        Effective permittivity, shared by every section so the distance axis
+        of a TDR stays linear.
+    z_0
+        Port reference impedance.
+    tan_delta
+        Dielectric loss tangent applied to every section.
+    name
+        Network name, which becomes the Touchstone stem.
+    """
+    frequency = np.asarray(f_hz, dtype=np.float64)
+    gamma = propagation_constant(frequency, eps_eff=eps_eff, tan_delta=tan_delta)
+
+    # Running ABCD product, one matrix per frequency.
+    a = np.ones_like(gamma)
+    b = np.zeros_like(gamma)
+    c = np.zeros_like(gamma)
+    d = np.ones_like(gamma)
+
+    for z_c, length_m in sections:
+        gl = gamma * length_m
+        cosh, sinh = np.cosh(gl), np.sinh(gl)
+        a2, b2, c2, d2 = cosh, z_c * sinh, sinh / z_c, cosh
+        a, b, c, d = (
+            a * a2 + b * c2,
+            a * b2 + b * d2,
+            c * a2 + d * c2,
+            c * b2 + d * d2,
+        )
+
+    # ABCD to S for a real reference impedance (Pozar table 4.2).
+    denominator = a + b / z_0 + c * z_0 + d
+    s = np.empty((frequency.size, 2, 2), dtype=np.complex128)
+    s[:, 0, 0] = (a + b / z_0 - c * z_0 - d) / denominator
+    s[:, 0, 1] = 2.0 * (a * d - b * c) / denominator
+    s[:, 1, 0] = 2.0 / denominator
+    s[:, 1, 1] = (-a + b / z_0 - c * z_0 + d) / denominator
+    return _network(frequency, s, z_0=z_0, name=name)
 
 
 def _network(f_hz: FloatArray, s: ComplexArray, *, z_0: float, name: str) -> skrf.Network:

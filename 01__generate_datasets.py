@@ -32,6 +32,7 @@ from si_toolkit.core.reference import (
     coupled_pair_network,
     propagation_constant,
     shunt_stub_network,
+    stepped_line_network,
     termination_network,
     uniform_line_network,
 )
@@ -145,6 +146,20 @@ def build_datasets() -> list[Dataset]:
     load_z = 60.0
     termination = termination_network(F_TWO_PORT, z_load=load_z, name="termination_60ohm")
     load_reflection = (load_z - REFERENCE_IMPEDANCE) / (load_z + REFERENCE_IMPEDANCE)
+
+    # The TDR reference pair. Lossless on purpose: the plateau impedances and
+    # the step positions then have exact closed forms for the tests to pin.
+    stair_sections = [(50.0, 0.010), (75.0, 0.015), (50.0, 0.010)]
+    stepped = stepped_line_network(
+        F_TWO_PORT, stair_sections, eps_eff=EPS_EFF, name="line_stepped_z"
+    )
+    connector_sections = [(40.0, 0.0015), (50.0, 0.0085), (75.0, 0.015), (50.0, 0.010)]
+    stepped_connector = stepped_line_network(
+        F_TWO_PORT,
+        connector_sections,
+        eps_eff=EPS_EFF,
+        name="line_stepped_z_connector",
+    )
 
     return [
         Dataset(
@@ -296,6 +311,58 @@ def build_datasets() -> list[Dataset]:
             expectations=(
                 ("Reflection coefficient", f"{load_reflection:.6f}, constant"),
                 ("Return loss", f"{-20 * np.log10(abs(load_reflection)):.3f} dB, flat"),
+            ),
+        ),
+        Dataset(
+            filename="line_stepped_z.s2p",
+            network=stepped,
+            purpose=(
+                "The TDR reference: 10 mm of 50 ohm, 15 mm of 75 ohm, 10 mm of "
+                "50 ohm, cascaded as ideal-line ABCD matrices. A correct impedance "
+                "profile must recover those plateaus at those positions, which is "
+                "what tests/test_tdr.py holds it to."
+            ),
+            assumptions=(
+                "Lossless sections sharing eps_eff, so the distance axis is linear "
+                "and the plateaus have closed forms.",
+                f"Sections (z_c ohm, length m): {stair_sections}.",
+                "The profile behind a discontinuity is biased by masking; the plain "
+                "(non-peeled) TDR this validates reports that bias rather than "
+                "correcting it.",
+            ),
+            expectations=(
+                ("Plateaus", "50, 75, 50 ohm in order"),
+                (
+                    "Step positions",
+                    f"{1e3 * stair_sections[0][1]:g} mm and "
+                    f"{1e3 * (stair_sections[0][1] + stair_sections[1][1]):g} mm",
+                ),
+                (
+                    "Step delays (one-way)",
+                    f"{delay_ps(stair_sections[0][1]):.1f} ps and "
+                    f"{delay_ps(stair_sections[0][1] + stair_sections[1][1]):.1f} ps",
+                ),
+            ),
+        ),
+        Dataset(
+            filename="line_stepped_z_connector.s2p",
+            network=stepped_connector,
+            purpose=(
+                "The gating reference: the same staircase behind a connector-like "
+                "40 ohm, 1.5 mm launch discontinuity. Reject-gating the launch must "
+                "recover the 75 ohm plateau the raw profile misreads, and gating a "
+                "region with nothing in it must change nothing."
+            ),
+            assumptions=(
+                f"Sections (z_c ohm, length m): {connector_sections}.",
+                "The connector is mild on purpose: a strong one dominates the "
+                "profile with masking, which gating removes a reflection but does "
+                "not undo.",
+            ),
+            expectations=(
+                ("Raw middle plateau", "biased above 75 ohm by the launch"),
+                ("Gated middle plateau", "within ~1 ohm of 75"),
+                ("Gate over empty time", "changes the profile by nothing"),
             ),
         ),
     ]

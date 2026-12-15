@@ -45,6 +45,7 @@ __all__ = [
     "magnitude_figure",
     "phase_figure",
     "shaded_band",
+    "tdr_figure",
 ]
 
 DEFAULT_HEIGHT = 420
@@ -382,6 +383,54 @@ def comparison_figure(
         # the overlay and the difference.
         figure.update_xaxes(title_text=None, row=1, col=1)
         figure.add_hline(y=0.0, line_width=1, line_color="rgba(0,0,0,0.35)", row=2, col=1)
+    return figure
+
+
+def tdr_figure(
+    profiles: Sequence[tuple[str, object]],
+    *,
+    eps_eff: float,
+    height: int = DEFAULT_HEIGHT,
+    x_max_mm: float | None = None,
+) -> go.Figure:
+    """Plot impedance profiles over distance.
+
+    ``profiles`` are ``(label, TdrProfile)`` pairs - raw and gated drawn
+    together when a gate is on, because a gate is an edit of the data and
+    must stay visible as one. The reference impedance is drawn as a quiet
+    horizontal line so "matched" has a visual anchor.
+    """
+    from si_toolkit.core.tdr import TdrProfile, distance_m
+
+    figure = go.Figure()
+    z0 = 50.0
+    for label, profile in profiles:
+        assert isinstance(profile, TdrProfile)
+        z0 = profile.z0_ohm
+        figure.add_trace(
+            go.Scatter(
+                x=distance_m(profile.time_s, eps_eff) * 1e3,
+                y=profile.z_ohm,
+                name=label,
+                mode="lines",
+                line={"width": _LINE_WIDTH, "dash": "dash" if profile.gated else "solid"},
+                hovertemplate="%{x:.2f} mm · %{y:.2f} Ω<extra>" + label + "</extra>",
+            )
+        )
+
+    _layout(
+        figure,
+        title="",
+        xaxis="Distance (mm)",
+        yaxis="Impedance (Ω)",
+        height=height,
+    )
+    figure.add_hline(y=z0, line_width=1, line_color="rgba(0,0,0,0.3)", line_dash="dot")
+    if x_max_mm is not None and x_max_mm > 0:
+        # Open framed on the structure rather than on the alias-free range,
+        # which is metres long and squeezes everything against the axis. The
+        # whole profile is still there - zooming out reaches it.
+        figure.update_xaxes(range=[0.0, x_max_mm])
     return figure
 
 

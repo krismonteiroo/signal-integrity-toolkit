@@ -44,7 +44,7 @@ def test_shipped_datasets_are_discoverable() -> None:
     """The app must be useful with no file to hand."""
     samples = state.sample_datasets()
 
-    assert len(samples) == 6
+    assert len(samples) == 8
     assert all(path.suffix.lower().startswith(".s") for path in samples)
     assert any(path.name == "line_ideal_10mm.s2p" for path in samples)
 

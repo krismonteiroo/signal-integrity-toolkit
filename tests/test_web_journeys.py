@@ -626,31 +626,129 @@ def test_the_formula_is_on_the_card(page: Page) -> None:
     page.wait_for_selector(".formula", timeout=30_000)
 
     shown = page.locator(".formula").inner_text()
-    for token in ("ℓ", "c", "τ", "√ε"):
+    for token in ("ℓ", "c", "τ", "√ε"):  # noqa: RUF001 - the formula itself
         assert token in shown, f"{token!r} missing from {shown!r}"
 
 
 def test_each_compared_file_gets_its_own_geometry_line(page: Page) -> None:
-    """Asked for: the geometry in Compare too, one line per file, folded away."""
+    """Asked for: the geometry in Compare, below the chart, on the pin model.
+
+    One line per file, every value editable, one pinned - the same calculator
+    the Analyze card carries, repeated per file with its own measured delay.
+    """
     open_sample(page, "line_lossy_10mm")
     open_sample(page, SAMPLE_A)
     page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
-    page.wait_for_selector("#cmp-body .js-plotly-plot", timeout=30_000)
-
-    panel = page.locator("#cmp-body details.help", has_text="Geometry")
-    panel.locator("summary").click()
-    page.wait_for_timeout(800)
+    page.wait_for_selector("#cmp-body .georow", timeout=30_000)
 
     rows = page.locator("#cmp-body .georow")
     assert rows.count() == 2, "one line per compared file"
-    assert "63.3 ps" in rows.filter(has_text="line_lossy_10mm").inner_text()
 
-    # Each row is its own two-way calculator, pinned to its own delay.
     row = rows.filter(has_text="line_lossy_10mm")
-    row.locator("input").first.fill("3.6")
+    inputs = row.locator("input[type=number]")
+    assert inputs.count() == 3, "delay, eps and length are all fields"
+    assert float(inputs.nth(0).input_value()) == pytest.approx(63.289, abs=0.01)
+    assert inputs.nth(0).is_disabled(), "the pin starts on the measured delay"
+
+    # Edit the eps: the length follows, per-file.
+    inputs.nth(1).fill("3.6")
     page.keyboard.press("Tab")
     page.wait_for_timeout(2500)
-
-    length = float(row.locator("input").nth(1).input_value())
+    length = float(row.locator("input[type=number]").nth(2).input_value())
     assert 9.9 < length < 10.1, f"this file's 10 mm, got {length}"
+
+    # Re-pin to the length: the delay becomes editable in this row only.
+    row.locator(".geocell", has_text="mm").locator("input[type=checkbox]").check()
+    page.wait_for_timeout(1500)
+    assert not row.locator("input[type=number]").nth(0).is_disabled()
+    other = rows.filter(has_text="line_mismatched_50mm")
+    assert other.locator("input[type=number]").nth(0).is_disabled(), (
+        "the other row keeps its own pin"
+    )
+    assert errors_on(page) == []
+
+
+def test_the_compare_geometry_sits_below_the_chart(page: Page) -> None:
+    """Asked for explicitly: below the chart, not at the end of the page."""
+    open_sample(page, "line_lossy_10mm")
+    open_sample(page, SAMPLE_A)
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
+    page.wait_for_selector("#cmp-body .georow", timeout=30_000)
+
+    chart = page.locator("#cmp-body .js-plotly-plot").first.bounding_box()
+    rows = page.locator("#cmp-body .georow").first.bounding_box()
+    reading = page.locator("#cmp-body .obs").first.bounding_box()
+
+    assert chart is not None and rows is not None and reading is not None
+    assert chart["y"] < rows["y"] < reading["y"], "chart, then geometry, then reading"
+
+
+# ----------------------------------------------------------------- the TDR
+
+
+def open_stepped(page: Page) -> None:
+    """Open the TDR reference dataset and switch the chart to TDR."""
+    import re
+
+    if page.locator("details.help").get_attribute("open") is None:
+        page.click("details.help > summary")
+        page.wait_for_timeout(400)
+    page.locator("#samples label", has_text=re.compile(r"line_stepped_z$")).locator("input").check()
+    page.wait_for_selector("#file-list >> text=line_stepped_z", timeout=30_000)
+    page.click("details.help > summary")
+    page.wait_for_timeout(1000)
+    page.get_by_text("TDR (Z)", exact=True).click()
+    page.wait_for_timeout(3000)
+
+
+def test_the_tdr_chart_draws_the_impedance_profile(page: Page) -> None:
+    """The staircase dataset, read back as the staircase it was built from."""
+    open_stepped(page)
+    page.wait_for_selector(".js-plotly-plot", timeout=30_000)
+
+    assert page.locator("#tdr-row").is_visible(), "the TDR settings appear with the chart"
+    body = page.locator(".main").inner_text()
+    assert "Largest impedance steps" in body
+    assert "+25.0" in body, "the 50-to-75 ohm step, found where it was built"
+    assert "resolution" in body and "kaiser" in body, "the caption names its terms"
+    assert errors_on(page) == []
+
+
+def test_the_tdr_settings_only_appear_for_the_tdr_chart(page: Page) -> None:
+    open_sample(page, "line_lossy_10mm")
+    page.wait_for_selector(".js-plotly-plot", timeout=30_000)
+
+    assert not page.locator("#tdr-row").is_visible()
+    page.get_by_text("TDR (Z)", exact=True).click()
+    page.wait_for_timeout(2000)
+    assert page.locator("#tdr-row").is_visible()
+
+
+def test_changing_the_window_is_named_on_the_caption(page: Page) -> None:
+    """A TDR plot that does not say its window is not reproducible."""
+    open_stepped(page)
+    page.wait_for_selector(".js-plotly-plot", timeout=30_000)
+
+    page.locator("#tdr-window .dash-dropdown-trigger").click()
+    page.wait_for_timeout(500)
+    page.get_by_role("option", name="hamming", exact=True).click()
+    page.wait_for_timeout(3000)
+
+    assert "hamming" in page.locator(".main").inner_text()
+    assert errors_on(page) == []
+
+
+def test_gating_draws_raw_and_gated_together(page: Page) -> None:
+    """A gate is an edit of the data and must stay visible as one."""
+    open_stepped(page)
+    page.wait_for_selector(".js-plotly-plot", timeout=30_000)
+
+    page.locator("#tdr-gate .dash-dropdown-trigger").click()
+    page.wait_for_timeout(500)
+    page.get_by_role("option", name="reject inside").click()
+    page.wait_for_timeout(3000)
+
+    body = page.locator(".main").inner_text()
+    assert "raw" in body and "gated" in body, "both traces in the legend"
+    assert "does not undo the masking" in body, "the limitation is stated"
     assert errors_on(page) == []

@@ -160,6 +160,7 @@ _TEXT: dict[str, dict[Language, str]] = {
     "control.magnitude": {"en": "Magnitude", "pt": "Magnitude"},
     "control.phase": {"en": "Phase", "pt": "Fase"},
     "control.group_delay": {"en": "Group delay", "pt": "Group delay"},
+    "control.tdr": {"en": "TDR (Z)", "pt": "TDR (Z)"},
     "control.as_loss": {"en": "Plot as positive loss", "pt": "Plotar como perda positiva"},
     "control.unwrap": {"en": "Unwrap phase", "pt": "Desdobrar a fase"},
     "control.pairs": {"en": "Differential pairs", "pt": "Pares diferenciais"},
@@ -171,6 +172,39 @@ _TEXT: dict[str, dict[Language, str]] = {
         "pt": "Marque ao menos um parâmetro à esquerda para plotá-lo.",
     },
     "control.points": {"en": "{label} — {points} points", "pt": "{label} — {points} pontos"},
+    # ----------------------------------------------------------------- tdr
+    "tdr.parameter": {"en": "Parameter", "pt": "Parâmetro"},
+    "tdr.window": {"en": "Window", "pt": "Janela"},
+    "tdr.beta": {"en": "Kaiser β", "pt": "Kaiser β"},
+    "tdr.gate": {"en": "Gate", "pt": "Gate"},
+    "tdr.gate_off": {"en": "off", "pt": "desligado"},
+    "tdr.gate_reject": {"en": "reject inside", "pt": "rejeitar dentro"},
+    "tdr.gate_keep": {"en": "keep inside", "pt": "manter dentro"},
+    "tdr.gate_start": {"en": "Gate start (mm)", "pt": "Início do gate (mm)"},
+    "tdr.gate_stop": {"en": "Gate stop (mm)", "pt": "Fim do gate (mm)"},
+    "tdr.rolloff": {"en": "Edge roll-off (ps)", "pt": "Suavização da borda (ps)"},
+    "tdr.raw": {"en": "raw", "pt": "bruto"},
+    "tdr.gated": {"en": "gated", "pt": "gateado"},
+    "tdr.caption": {
+        "en": "Window {window}{beta} · DC Γ synthesised as {dc} over the lowest "
+        "{span}% of the band · resolution ≈ {resolution} mm · alias-free range "
+        "≈ {range} m (both at εeff {eps}, from the Geometry card)",
+        "pt": "Janela {window}{beta} · Γ em DC sintetizado como {dc} sobre os "
+        "{span}% mais baixos da banda · resolução ≈ {resolution} mm · alcance sem "
+        "alias ≈ {range} m (ambos com εeff {eps}, do cartão de Geometria)",
+    },
+    "tdr.steps": {
+        "en": "Largest impedance steps: {steps}",
+        "pt": "Maiores degraus de impedância: {steps}",
+    },
+    "tdr.gate_note": {
+        "en": "A gate removes a reflection; it does not undo the masking that "
+        "reflection causes further along the line. Raw and gated are drawn "
+        "together because a gate is an edit of the data.",
+        "pt": "Um gate remove uma reflexão; ele não desfaz o mascaramento que essa "
+        "reflexão causa adiante na linha. Bruto e gateado são desenhados juntos "
+        "porque um gate é uma edição do dado.",
+    },
     # ----------------------------------------------------------- geometry
     "geometry.heading": {"en": "Geometry", "pt": "Geometria"},
     "geometry.measured": {

@@ -483,7 +483,7 @@ def test_the_persistent_controls_exist_before_any_callback_runs() -> None:
 
 def test_the_chart_kinds_are_stable_tokens() -> None:
     """A change of language must not change which chart is selected."""
-    assert CHART_KINDS == ("magnitude", "phase", "groupdelay")
+    assert CHART_KINDS == ("magnitude", "phase", "groupdelay", "tdr")
 
 
 def test_the_stylesheet_ships_with_the_package() -> None:

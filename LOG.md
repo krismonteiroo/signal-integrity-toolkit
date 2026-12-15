@@ -772,3 +772,67 @@ generator, gated out, plateaus must recover; plus the negative control
 (gating nothing changes nothing). Two of the three open questions are
 thereby answered; the remaining ones are CLI timing and whether draggable
 markers can wait for v2 if they lag.
+
+---
+
+## 2026-12-15 (TDR) — the TDR mode shipped, plan steps 1-5
+
+**Status.** 1436 tests pass (1320 without `[gui]`), ruff and `mypy --strict`
+clean. Nothing pushed.
+
+### Core (`core/tdr.py`), verified before any GUI existed
+
+Signal path exactly as planned: DC synthesis → one-sided window pinned to 1
+at DC → zero-pad → real IFFT → cumulative sum → Z(t). New reference physics
+in `core/reference.py`: `stepped_line_network`, ideal-line ABCD cascades,
+exact to machine precision against `uniform_line_network`.
+
+Two new datasets from the same generator (existing six byte-identical):
+`line_stepped_z.s2p` (50/75/50 Ω at 10/15/10 mm) and
+`line_stepped_z_connector.s2p` (the same behind a 40 Ω × 1.5 mm launch).
+
+What the 27 tests in `test_tdr.py` pin, closed-form first:
+
+- matched line flat at 50.000 Ω; staircase plateaus 50/75/50 within 0.5 Ω
+  (third plateau 1.5 Ω, the masking bias stated rather than hidden);
+- steps found at 10 and 25 mm; the shipped 50 mm line ends at 50 mm;
+- **TDR and `ripple_period_hz` name the same round trip** (633 ps, two
+  independent code paths, 0.03% apart);
+- every window family recovers the plateau; rectangular rings >2× Kaiser;
+- scikit-rf `step_response` cross-check (it windows without pinning DC, so
+  its levels sit a few percent off; the gap itself is bounded);
+- gating: reject-gating the connector recovers 75 Ω within 1.5 Ω from a raw
+  profile biased past 79; the negative control changes nothing (< 0.01 Ω);
+- refusals: non-uniform sweep, uniform-but-off-the-harmonic-grid sweep, DC
+  gap above 5% of the band, unknown window, empty gate.
+
+**One real core bug caught by the staircase**: the first IFFT scaling
+multiplied every impedance by the pad factor (middle plateau read 99 950 Ω).
+`irfft` already preserves Σx = S₀ under zero-padding; no scaling is correct,
+and a test now pins the settled level.
+
+### GUI
+
+Fourth chart kind "TDR (Z)" on Analyze. Settings row (hidden until chosen,
+in the layout so values survive redraws): parameter, window family, Kaiser β,
+gate off/reject/keep, gate start/stop in mm, edge roll-off in ps. The
+distance axis uses `eps-share` - the εeff the Geometry card writes - so the
+assumption is entered once. The caption prints window, β, synthesised DC Γ,
+resolution, alias-free range, and the largest impedance steps with their
+positions; the gate note states what gating does not undo. Raw and gated are
+drawn together. The view opens framed on the structure (1.6× the farthest
+step), not on the metres-long alias-free range. PNG download renders the
+same profile through matplotlib.
+
+### Compare geometry, as asked
+
+Moved to directly below the chart, and rebuilt on the Analyze pin model: one
+line per compared file, all three variables editable, a pin marking the fixed
+one, each row independent (MATCH callbacks per file). The journey proves
+re-pinning one row leaves the other row's pin alone.
+
+### Next (direction from Kris, mid-session)
+
+After this: polish the visuals, create the GitHub repo and a README with
+images "muito parecido com os repos do storytold" - ask for an example link
+to calibrate the style when starting that work.

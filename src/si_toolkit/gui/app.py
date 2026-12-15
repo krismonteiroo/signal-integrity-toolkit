@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import dash
+import numpy as np
 from dash import ALL, Input, Output, State, callback_context, dcc, html
 
 from si_toolkit.errors import SIToolkitError
@@ -49,12 +50,13 @@ _MIN_FILES_TO_COMPARE = 2
 
 #: Chart kinds, keyed by a stable token so a change of language cannot change
 #: which one is selected.
-CHART_KINDS: tuple[str, ...] = ("magnitude", "phase", "groupdelay")
+CHART_KINDS: tuple[str, ...] = ("magnitude", "phase", "groupdelay", "tdr")
 
 _CHART_KEYS = {
     "magnitude": "control.magnitude",
     "phase": "control.phase",
     "groupdelay": "control.group_delay",
+    "tdr": "control.tdr",
 }
 
 
@@ -233,6 +235,9 @@ def layout() -> html.Div:
             # which the browser reported as an error whenever Compare was the
             # open tab and those controls did not exist.
             dcc.Store(id="analyze-selection", data={}),
+            # The one effective permittivity, written by the geometry card and
+            # read by the TDR distance axis: the assumption is entered once.
+            dcc.Store(id="eps-share", data=4.0),
             dcc.Download(id="download"),
             views.topbar(),
             html.Div(
@@ -586,10 +591,23 @@ def register(app: dash.Dash) -> None:
         kind = showing.get("kind", "magnitude")
         specs = [spec for spec in state.available_parameters(chosen) if spec.label in names]
 
+        if kind == "tdr":
+            try:
+                return _tdr_download(chosen, dict(showing.get("tdr") or {}), str(trigger["what"]))
+            except SIToolkitError:
+                raise dash.exceptions.PreventUpdate from None
+
         try:
             return _analyze_download(chosen, specs, str(kind or "magnitude"), str(trigger["what"]))
         except SIToolkitError:
             raise dash.exceptions.PreventUpdate from None
+
+    @app.callback(
+        Output("tdr-row", "style"),
+        Input("analyze-kind", "value"),
+    )
+    def _show_tdr_row(kind: Any) -> dict[str, str]:
+        return {} if kind == "tdr" else {"display": "none"}
 
     @app.callback(
         Output("geo-fixed", "data"),
@@ -631,6 +649,7 @@ def register(app: dash.Dash) -> None:
         Output("geo-eps", "value"),
         Output("geo-length", "value"),
         Output("geo-measured", "children"),
+        Output("eps-share", "data"),
         Input("geo-delay", "value"),
         Input("geo-eps", "value"),
         Input("geo-length", "value"),
@@ -673,7 +692,7 @@ def register(app: dash.Dash) -> None:
                 eps_eff=float(eps) if eps else None,
                 length_mm=None,
             )
-            return settled.delay_ps, settled.eps_eff, settled.length_mm, shown
+            return settled.delay_ps, settled.eps_eff, settled.length_mm, shown, settled.eps_eff
 
         settled = state.solve_geometry(
             fixed=str(fixed or "delay"),
@@ -688,40 +707,67 @@ def register(app: dash.Dash) -> None:
             dash.no_update if edited == "eps" else settled.eps_eff,
             dash.no_update if edited == "length" else settled.length_mm,
             shown,
+            settled.eps_eff,
         )
 
     @app.callback(
-        Output({"kind": "cmpgeo-eps", "label": dash.MATCH}, "value"),
-        Output({"kind": "cmpgeo-len", "label": dash.MATCH}, "value"),
-        Input({"kind": "cmpgeo-eps", "label": dash.MATCH}, "value"),
-        Input({"kind": "cmpgeo-len", "label": dash.MATCH}, "value"),
+        Output({"kind": "cmpgeo-fixed", "label": dash.MATCH}, "data"),
+        Output({"kind": "cmpgeo-pin", "label": dash.MATCH, "var": ALL}, "value"),
+        Output({"kind": "cmpgeo", "label": dash.MATCH, "var": ALL}, "disabled"),
+        Input({"kind": "cmpgeo-pin", "label": dash.MATCH, "var": ALL}, "value"),
+        State({"kind": "cmpgeo-fixed", "label": dash.MATCH}, "data"),
+        prevent_initial_call=True,
+    )
+    def _pin_comparison_geometry(_values: Any, fixed: Any) -> Any:
+        """Keep exactly one variable pinned per compared file."""
+        held = str(fixed or "delay")
+        trigger = callback_context.triggered_id
+        if isinstance(trigger, dict) and _clicks_behind():
+            held = str(trigger.get("var"))
+        order = [item["id"]["var"] for item in callback_context.inputs_list[0]]
+        return (
+            held,
+            [["pin"] if name == held else [] for name in order],
+            [name == held for name in order],
+        )
+
+    @app.callback(
+        Output({"kind": "cmpgeo", "label": dash.MATCH, "var": ALL}, "value"),
+        Input({"kind": "cmpgeo", "label": dash.MATCH, "var": ALL}, "value"),
+        State({"kind": "cmpgeo-fixed", "label": dash.MATCH}, "data"),
         State("open-files", "data"),
         prevent_initial_call=True,
     )
-    def _sync_comparison_geometry(eps: Any, length_mm: Any, keys: Any) -> Any:
-        """One two-way calculator per compared file, delay pinned to its own."""
+    def _sync_comparison_geometry(values: Any, fixed: Any, keys: Any) -> Any:
+        """One full calculator per compared file, same rules as Analyze's."""
         trigger = callback_context.triggered_id
         if not isinstance(trigger, dict):
             raise dash.exceptions.PreventUpdate
 
         label = str(trigger.get("label"))
+        edited = str(trigger.get("var"))
         networks = registry.networks(list(keys or []))
         chosen = next((item for item in networks if item.label == label), None)
         measured = state.path_delay_s(chosen) if chosen is not None else None
         if measured is None:
             raise dash.exceptions.PreventUpdate
 
-        edited = "eps" if trigger.get("kind") == "cmpgeo-eps" else "length"
+        order = [item["id"]["var"] for item in callback_context.inputs_list[0]]
+        current = dict(zip(order, list(values or []), strict=False))
         settled = state.solve_geometry(
-            fixed="delay",
+            fixed=str(fixed or "delay"),
             edited=edited,
-            delay_ps=measured * 1e12,
-            eps_eff=float(eps) if eps else None,
-            length_mm=float(length_mm) if length_mm else None,
+            delay_ps=float(current["delay"]) if current.get("delay") else None,
+            eps_eff=float(current["eps"]) if current.get("eps") else None,
+            length_mm=float(current["length"]) if current.get("length") else None,
+            fallback_delay_ps=measured * 1e12,
         )
-        if edited == "eps":
-            return dash.no_update, settled.length_mm
-        return settled.eps_eff, dash.no_update
+        by_name = {
+            "delay": settled.delay_ps,
+            "eps": settled.eps_eff,
+            "length": settled.length_mm,
+        }
+        return [dash.no_update if name == edited else by_name[name] for name in order]
 
     _register_analysis(app)
     _register_comparison(app)
@@ -816,6 +862,7 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                 className="field",
             ),
             _geometry_card(first, language),
+            _tdr_settings(first, language),
             html.Div(id="analyze-body"),
         ]
     )
@@ -859,10 +906,32 @@ def _register_analysis(app: dash.Dash) -> None:
         Input({"kind": "analyze-param", "name": ALL}, "value"),
         Input("language", "data"),
         Input("height", "value"),
+        Input("tdr-param", "value"),
+        Input("tdr-window", "value"),
+        Input("tdr-beta", "value"),
+        Input("tdr-gate", "value"),
+        Input("tdr-gate-start", "value"),
+        Input("tdr-gate-stop", "value"),
+        Input("tdr-rolloff", "value"),
+        Input("eps-share", "data"),
         State("open-files", "data"),
     )
     def _draw(
-        label: Any, kind: Any, band: Any, ticked: Any, language: Any, height: Any, keys: Any
+        label: Any,
+        kind: Any,
+        band: Any,
+        ticked: Any,
+        language: Any,
+        height: Any,
+        tdr_param: Any,
+        tdr_window: Any,
+        tdr_beta: Any,
+        tdr_gate: Any,
+        tdr_start: Any,
+        tdr_stop: Any,
+        tdr_rolloff: Any,
+        eps_share: Any,
+        keys: Any,
     ) -> Any:
         code = _language(language)
         networks = registry.networks(list(keys or []))
@@ -881,11 +950,24 @@ def _register_analysis(app: dash.Dash) -> None:
         names = [name for group in (ticked or []) for name in (group or [])]
         specs = [spec for spec in state.available_parameters(chosen) if spec.label in names]
 
+        settings = {
+            "param": str(tdr_param or "S11"),
+            "window": str(tdr_window or "kaiser"),
+            "beta": float(tdr_beta) if tdr_beta else 6.0,
+            "gate": str(tdr_gate or "off"),
+            "start_mm": float(tdr_start) if tdr_start is not None else None,
+            "stop_mm": float(tdr_stop) if tdr_stop is not None else None,
+            "rolloff_ps": float(tdr_rolloff) if tdr_rolloff else 25.0,
+            "eps": float(eps_share) if eps_share else 4.0,
+        }
+
+        if str(kind) == "tdr":
+            chart: Any = _tdr_chart(chosen, settings, int(height or 430), code)
+        else:
+            chart = _chart(chosen, specs, str(kind or "magnitude"), int(height or 430), code)
+
         blocks: list[Any] = [
-            html.Div(
-                className="card chartcard",
-                children=_chart(chosen, specs, str(kind or "magnitude"), int(height or 430), code),
-            ),
+            html.Div(className="card chartcard", children=chart),
             html.Div(
                 className="card",
                 children=[
@@ -913,7 +995,147 @@ def _register_analysis(app: dash.Dash) -> None:
                     ],
                 )
             )
-        return blocks, {"label": chosen.label, "kind": str(kind or "magnitude"), "params": names}
+        return blocks, {
+            "label": chosen.label,
+            "kind": str(kind or "magnitude"),
+            "params": names,
+            "tdr": settings,
+        }
+
+
+def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
+    """Return the TDR settings row, hidden until the TDR chart is chosen.
+
+    In the page rather than drawn by the chart callback: a control created by
+    the callback that reads it loses its value on every redraw, and one that
+    only sometimes exists fires reference errors in the browser. Hidden by
+    style instead.
+    """
+    reflections = [
+        spec
+        for spec in state.available_parameters(network)
+        if spec.m == spec.n and spec.mode in (None, "dd", "cc")
+    ]
+    return html.Div(
+        id="tdr-row",
+        className="toolrow",
+        style={"display": "none"},
+        children=[
+            html.Div(
+                className="field",
+                children=[
+                    html.Label(translate("tdr.parameter", language)),
+                    dcc.Dropdown(
+                        id="tdr-param",
+                        options=[{"label": s.label, "value": s.label} for s in reflections],
+                        value=reflections[0].label if reflections else None,
+                        clearable=False,
+                        style={"width": "110px"},
+                    ),
+                ],
+            ),
+            html.Div(
+                className="field",
+                children=[
+                    html.Label(translate("tdr.window", language)),
+                    dcc.Dropdown(
+                        id="tdr-window",
+                        options=[{"label": name, "value": name} for name in tdr_windows()],
+                        value="kaiser",
+                        clearable=False,
+                        style={"width": "140px"},
+                    ),
+                ],
+            ),
+            html.Div(
+                className="field",
+                children=[
+                    html.Label(translate("tdr.beta", language)),
+                    dcc.Input(
+                        id="tdr-beta",
+                        type="number",
+                        value=6.0,
+                        min=0,
+                        step="any",
+                        debounce=True,
+                        style={"width": "80px"},
+                    ),
+                ],
+            ),
+            html.Div(
+                className="field",
+                children=[
+                    html.Label(translate("tdr.gate", language)),
+                    dcc.Dropdown(
+                        id="tdr-gate",
+                        options=[
+                            {"label": translate("tdr.gate_off", language), "value": "off"},
+                            {
+                                "label": translate("tdr.gate_reject", language),
+                                "value": "reject",
+                            },
+                            {"label": translate("tdr.gate_keep", language), "value": "keep"},
+                        ],
+                        value="off",
+                        clearable=False,
+                        style={"width": "150px"},
+                    ),
+                ],
+            ),
+            html.Div(
+                className="field",
+                children=[
+                    html.Label(translate("tdr.gate_start", language)),
+                    dcc.Input(
+                        id="tdr-gate-start",
+                        type="number",
+                        value=0.0,
+                        min=0,
+                        step="any",
+                        debounce=True,
+                        style={"width": "100px"},
+                    ),
+                ],
+            ),
+            html.Div(
+                className="field",
+                children=[
+                    html.Label(translate("tdr.gate_stop", language)),
+                    dcc.Input(
+                        id="tdr-gate-stop",
+                        type="number",
+                        value=4.0,
+                        min=0,
+                        step="any",
+                        debounce=True,
+                        style={"width": "100px"},
+                    ),
+                ],
+            ),
+            html.Div(
+                className="field",
+                children=[
+                    html.Label(translate("tdr.rolloff", language)),
+                    dcc.Input(
+                        id="tdr-rolloff",
+                        type="number",
+                        value=25.0,
+                        min=0,
+                        step="any",
+                        debounce=True,
+                        style={"width": "90px"},
+                    ),
+                ],
+            ),
+        ],
+    )
+
+
+def tdr_windows() -> tuple[str, ...]:
+    """Return the window families the core offers."""
+    from si_toolkit.core.tdr import WINDOWS
+
+    return WINDOWS
 
 
 def _geometry_variable(
@@ -1058,11 +1280,12 @@ def _geometry_card(network: NetworkFile, language: Language) -> html.Div:
 
 
 def _comparison_geometry(networks: list[NetworkFile], language: Language) -> Any:
-    """Return one compact geometry line per file being compared.
+    """Return one geometry line per compared file, on the Analyze pin model.
 
-    Folded away so it costs no space until wanted; each row is the same
-    calculator with the delay pinned to that file's own measurement -
-    the per-file delays are the whole point of comparing geometries.
+    Each row is the full three-variable calculator: a pin beside each
+    variable marks the one held fixed, and editing either free one recomputes
+    the third. One line per file, directly under the chart, folded open
+    because that is where the eye goes after reading the curves.
     """
     rows: list[Any] = []
     for network in networks:
@@ -1076,47 +1299,139 @@ def _comparison_geometry(networks: list[NetworkFile], language: Language) -> Any
             eps_eff=state.DEFAULT_EPS_EFF,
             length_mm=None,
         )
-        rows.append(
-            html.Div(
-                className="georow",
-                children=[
-                    html.Span(network.label, className="name", title=network.label),
-                    html.Span(f"\u03c4g {measured * 1e12:.1f} ps", className="meta"),
-                    html.Span("\u03b5eff", className="meta"),
-                    dcc.Input(
-                        id={"kind": "cmpgeo-eps", "label": network.label},
-                        type="number",
-                        value=settled.eps_eff,
-                        min=1.0,
-                        step="any",
-                        debounce=True,
-                        style={"width": "86px"},
-                    ),
-                    html.Span("\u21c4", className="meta"),
-                    html.Span("mm", className="meta"),
-                    dcc.Input(
-                        id={"kind": "cmpgeo-len", "label": network.label},
-                        type="number",
-                        value=settled.length_mm,
-                        min=0,
-                        step="any",
-                        debounce=True,
-                        style={"width": "100px"},
-                    ),
-                ],
+        label = network.label
+        values = {
+            "delay": (settled.delay_ps, "\u03c4g (ps)"),
+            "eps": (settled.eps_eff, "\u03b5eff"),
+            "length": (settled.length_mm, "mm"),
+        }
+        cells: list[Any] = [
+            html.Span(label, className="name", title=label),
+            dcc.Store(id={"kind": "cmpgeo-fixed", "label": label}, data="delay"),
+        ]
+        for name, (value, caption) in values.items():
+            cells.append(
+                html.Span(
+                    className="geocell",
+                    children=[
+                        dcc.Checklist(
+                            options=[{"label": "", "value": "pin"}],
+                            value=["pin"] if name == "delay" else [],
+                            id={"kind": "cmpgeo-pin", "label": label, "var": name},
+                            style={"display": "inline-block"},
+                        ),
+                        html.Span(caption, className="meta"),
+                        dcc.Input(
+                            id={"kind": "cmpgeo", "label": label, "var": name},
+                            type="number",
+                            value=value,
+                            min=1.0 if name == "eps" else 0,
+                            step="any",
+                            debounce=True,
+                            disabled=name == "delay",
+                            style={"width": "96px"},
+                        ),
+                    ],
+                )
             )
-        )
+        rows.append(html.Div(className="georow", children=cells))
 
     if not rows:
         return html.Div()
 
     return html.Details(
         className="help",
+        open=True,
         children=[
             html.Summary(translate("geometry.heading", language)),
             html.Div(className="inner", children=rows),
         ],
     )
+
+
+def _tdr_chart(
+    network: NetworkFile, settings: dict[str, Any], height: int, language: Language
+) -> Any:
+    """Return the TDR chart with its captions, or the reason there is not one."""
+    from si_toolkit.core import tdr as tdr_core
+
+    spec = next(
+        (item for item in state.available_parameters(network) if item.label == settings["param"]),
+        None,
+    )
+    if spec is None:
+        return views.message(translate("control.pick_one", language), "warn")
+
+    outcome = state.tdr_outcome(
+        network,
+        spec,
+        eps_eff=settings["eps"],
+        window=settings["window"],
+        beta=settings["beta"],
+        gate_mode=settings["gate"],
+        gate_start_mm=settings["start_mm"],
+        gate_stop_mm=settings["stop_mm"],
+        rolloff_ps=settings["rolloff_ps"],
+    )
+    if outcome.raw is None:
+        return views.message(str(outcome.error), "error")
+
+    profiles: list[tuple[str, Any]] = [
+        (f"{spec.label} · {translate('tdr.raw', language)}", outcome.raw)
+    ]
+    if outcome.gated is not None:
+        profiles.append((f"{spec.label} · {translate('tdr.gated', language)}", outcome.gated))
+
+    # Frame the view on the structure: a bit past the farthest step found,
+    # or a default window when nothing stands out.
+    found = tdr_core.largest_steps(outcome.raw)
+    farthest_mm = (
+        1e3 * tdr_core.distance_m(np.array([found[-1][0]]), settings["eps"])[0] if found else 50.0
+    )
+    figure = interactive.tdr_figure(
+        profiles,
+        eps_eff=settings["eps"],
+        height=height,
+        x_max_mm=max(1.6 * farthest_mm, 10.0),
+    )
+
+    frequency = network.frequency
+    raw = outcome.raw
+    beta_text = f" (β {raw.beta:g})" if raw.window == "kaiser" else ""
+    caption = translate(
+        "tdr.caption",
+        language,
+        window=raw.window,
+        beta=beta_text,
+        dc=f"{raw.dc_gamma:+.4f}",
+        span=f"{100 * raw.dc_fit_span_fraction:.1f}",
+        resolution=(
+            f"{1e3 * tdr_core.spatial_resolution_m(frequency.stop_hz, settings['eps']):.2f}"
+        ),
+        range=(
+            f"{tdr_core.alias_free_range_m(frequency.hz[1] - frequency.hz[0], settings['eps']):.2f}"
+        ),
+        eps=f"{settings['eps']:g}",
+    )
+
+    shown = outcome.gated if outcome.gated is not None else raw
+    steps = tdr_core.largest_steps(shown)
+    parts = ", ".join(
+        f"{1e3 * tdr_core.distance_m(np.array([t]), settings['eps'])[0]:.1f} mm ({dz:+.1f} Ω)"
+        for t, dz in steps
+    )
+
+    children: list[Any] = [
+        dcc.Graph(figure=figure, config={"displaylogo": False}),
+        html.Div(caption, className="hint"),
+    ]
+    if parts:
+        children.append(html.Div(translate("tdr.steps", language, steps=parts), className="hint"))
+    if outcome.gated is not None:
+        children.append(html.Div(translate("tdr.gate_note", language), className="hint"))
+    if outcome.error:
+        children.insert(0, views.message(str(outcome.error), "warn"))
+    return children
 
 
 def _chart(
@@ -1352,6 +1667,7 @@ def _register_comparison(app: dash.Dash) -> None:
 
         figure = interactive.comparison_figure(comparisons, height=int(height or 430))
         blocks: list[Any] = [*problems]
+        geometry = _comparison_geometry(picked, code)
 
         # Interpolation that changed nothing is not a failure, but saying
         # nothing about it looks like one: the box is ticked and the chart is
@@ -1373,6 +1689,7 @@ def _register_comparison(app: dash.Dash) -> None:
                 children=dcc.Graph(figure=figure, config={"displaylogo": False}),
             )
         )
+        blocks.append(geometry)
 
         reading: list[Any] = []
         for comparison in comparisons:
@@ -1400,7 +1717,6 @@ def _register_comparison(app: dash.Dash) -> None:
         blocks.append(
             views.comparison_download_row([item.reference.name for item in comparisons], code)
         )
-        blocks.append(_comparison_geometry(picked, code))
         return blocks
 
     @app.callback(
@@ -1447,6 +1763,48 @@ def _register_comparison(app: dash.Dash) -> None:
         return exports.as_download(
             exports.comparison_csv(result.comparison), f"comparison_{spec.label}.csv"
         )
+
+
+def _tdr_download(network: NetworkFile, settings: dict[str, Any], what: str) -> dict[str, Any]:
+    """Return the TDR chart as a file; the data downloads stay as they are."""
+    from si_toolkit.viz.plots import plot_tdr
+
+    if what != "png":
+        # The CSV/JSON/ZIP of the network are chart-independent.
+        return _analyze_download(network, [], "magnitude", what)
+
+    spec = next(
+        (
+            item
+            for item in state.available_parameters(network)
+            if item.label == settings.get("param", "S11")
+        ),
+        None,
+    )
+    if spec is None:
+        raise dash.exceptions.PreventUpdate
+
+    outcome = state.tdr_outcome(
+        network,
+        spec,
+        eps_eff=float(settings.get("eps", 4.0)),
+        window=str(settings.get("window", "kaiser")),
+        beta=float(settings.get("beta", 6.0)),
+        gate_mode=str(settings.get("gate", "off")),
+        gate_start_mm=settings.get("start_mm"),
+        gate_stop_mm=settings.get("stop_mm"),
+        rolloff_ps=float(settings.get("rolloff_ps", 25.0)),
+    )
+    if outcome.raw is None:
+        raise dash.exceptions.PreventUpdate
+
+    profiles: list[tuple[str, Any]] = [(f"{spec.label} raw", outcome.raw)]
+    if outcome.gated is not None:
+        profiles.append((f"{spec.label} gated", outcome.gated))
+    figure = plot_tdr(
+        profiles, eps_eff=float(settings.get("eps", 4.0)), title=f"TDR - {network.label}"
+    )
+    return exports.as_download(exports.figure_bytes(figure), f"{network.label}_tdr.png")
 
 
 def _analyze_download(

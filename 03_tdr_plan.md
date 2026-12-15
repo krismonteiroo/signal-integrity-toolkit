@@ -1,7 +1,16 @@
 # TDR mode — implementation plan
 
-v0.2 · 2026-12-15 · status: planned, not started
+v0.3 · 2026-12-15 · status: **implemented through step 5 (GUI)**; CLI (step 6)
+and draggable gate markers remain open
 
+> v0.3: steps 1-5 shipped. Deviations from plan, each deliberate: the gate is
+> set by numeric mm fields only (open question 4 resolved toward v1 fields,
+> dragging deferred); the discontinuity-location reading lives as a caption on
+> the TDR chart rather than as an Observation in the reading panel (the panel
+> does not know εeff; the chart does); the ripple-consistency check is a test
+> (`test_tdr_and_the_ripple_period_name_the_same_round_trip`) rather than a
+> runtime cross-display.
+>
 > v0.2: Kris directed a fully customizable mode - selectable window families and connector de-embedding by time gating with markers moved **into** scope; open question 1 is thereby answered (expose the window from day one).
 
 Time-domain reflectometry computed from the measured S-parameters: turn

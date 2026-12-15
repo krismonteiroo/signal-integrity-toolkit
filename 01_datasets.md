@@ -144,3 +144,38 @@ A one-port: a 60 ohm lumped termination measured in a 50 ohm system. The simples
 | Reflection coefficient | 0.090909, constant |
 | Return loss | 20.828 dB, flat |
 
+## `line_stepped_z.s2p`
+
+The TDR reference: 10 mm of 50 ohm, 15 mm of 75 ohm, 10 mm of 50 ohm, cascaded as ideal-line ABCD matrices. A correct impedance profile must recover those plateaus at those positions, which is what tests/test_tdr.py holds it to.
+
+**Assumptions**
+
+- Lossless sections sharing eps_eff, so the distance axis is linear and the plateaus have closed forms.
+- Sections (z_c ohm, length m): [(50.0, 0.01), (75.0, 0.015), (50.0, 0.01)].
+- The profile behind a discontinuity is biased by masking; the plain (non-peeled) TDR this validates reports that bias rather than correcting it.
+
+**Expected behaviour**
+
+| Quantity | Value |
+|---|---|
+| Plateaus | 50, 75, 50 ohm in order |
+| Step positions | 10 mm and 25 mm |
+| Step delays (one-way) | 63.3 ps and 158.2 ps |
+
+## `line_stepped_z_connector.s2p`
+
+The gating reference: the same staircase behind a connector-like 40 ohm, 1.5 mm launch discontinuity. Reject-gating the launch must recover the 75 ohm plateau the raw profile misreads, and gating a region with nothing in it must change nothing.
+
+**Assumptions**
+
+- Sections (z_c ohm, length m): [(40.0, 0.0015), (50.0, 0.0085), (75.0, 0.015), (50.0, 0.01)].
+- The connector is mild on purpose: a strong one dominates the profile with masking, which gating removes a reflection but does not undo.
+
+**Expected behaviour**
+
+| Quantity | Value |
+|---|---|
+| Raw middle plateau | biased above 75 ohm by the launch |
+| Gated middle plateau | within ~1 ohm of 75 |
+| Gate over empty time | changes the profile by nothing |
+

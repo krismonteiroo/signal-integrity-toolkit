@@ -33,6 +33,7 @@ from si_toolkit.core.length import effective_permittivity, physical_length_m
 from si_toolkit.core.mixedmode import to_mixed_mode
 from si_toolkit.core.models import NetworkFile
 from si_toolkit.core.sparam import ParameterTrace, trace
+from si_toolkit.core.tdr import TdrProfile, tdr_profile, time_gate
 from si_toolkit.errors import AnalysisError, SIToolkitError
 from si_toolkit.i18n import DEFAULT_LANGUAGE, Language, translate
 from si_toolkit.io.loader import load_network
@@ -470,6 +471,65 @@ def solve_geometry(
     return GeometryValues(
         delay_ps=round(delay, 3), eps_eff=round(eps, 3), length_mm=round(length, 3)
     )
+
+
+@dataclass(frozen=True)
+class TdrOutcome:
+    """A computed TDR, or the reason there is not one."""
+
+    raw: TdrProfile | None = None
+    gated: TdrProfile | None = None
+    error: str | None = None
+
+
+def tdr_outcome(
+    network: NetworkFile,
+    spec: ParameterSpec,
+    *,
+    eps_eff: float,
+    window: str = "kaiser",
+    beta: float = 6.0,
+    gate_mode: str = "off",
+    gate_start_mm: float | None = None,
+    gate_stop_mm: float | None = None,
+    rolloff_ps: float = 25.0,
+) -> TdrOutcome:
+    """Compute the impedance profile the TDR chart shows.
+
+    The gate is given in millimetres - what the chart's axis shows - and
+    converted to two-way time with the same permittivity the axis uses.
+    Raw and gated are both returned when a gate is on, because a gate is an
+    edit of the data and the page draws them together.
+    """
+    try:
+        traces = build_traces(network, [spec])
+        profile = tdr_profile(
+            network.frequency.hz,
+            traces[0].values,
+            z0_ohm=float(network.reference_impedance.flat[0].real),
+            window=window,
+            beta=beta,
+        )
+    except SIToolkitError as error:
+        return TdrOutcome(error=str(error))
+
+    if gate_mode not in ("reject", "keep"):
+        return TdrOutcome(raw=profile)
+    if gate_start_mm is None or gate_stop_mm is None or gate_stop_mm <= gate_start_mm:
+        return TdrOutcome(raw=profile)
+
+    try:
+        to_seconds = 2.0 * eps_eff**0.5 / 299_792_458.0 / 1e3  # mm -> two-way s
+        gated = time_gate(
+            profile,
+            start_s=float(gate_start_mm) * to_seconds,
+            stop_s=float(gate_stop_mm) * to_seconds,
+            mode=gate_mode,
+            rolloff_s=max(float(rolloff_ps), 0.0) * 1e-12,
+        )
+    except SIToolkitError as error:
+        return TdrOutcome(raw=profile, error=str(error))
+    return TdrOutcome(raw=profile, gated=gated)
 
 
 def interpret_comparison(
