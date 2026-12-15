@@ -457,7 +457,7 @@ def test_changing_the_compare_parameter_changes_the_chart() -> None:
     app = with_files(IDEAL, LOSSY)
     assert all("S21" in name or "-" in name for name in trace_names(app))
 
-    after = app.checkbox("compare_param_S11").set_value(True).run()
+    after = app.checkbox("compare_param_1_S11").set_value(True).run()
 
     assert not after.exception
     assert any("S11" in name for name in trace_names(after))
@@ -469,7 +469,7 @@ def test_compare_parameters_are_checkboxes() -> None:
     boxes = {
         widget.label: widget.value
         for widget in app.checkbox
-        if str(widget.key).startswith("compare_param_")
+        if str(widget.key).startswith("compare_param_1_")
     }
 
     assert boxes["S21"] is True
@@ -481,7 +481,7 @@ def test_every_compare_parameter_can_be_selected_in_turn() -> None:
     """Each choice must actually reach the chart, not just the widget."""
     for name in ("S11", "S12", "S22"):
         app = with_files(IDEAL, LOSSY)
-        app = app.checkbox(f"compare_param_{name}").set_value(True).run()
+        app = app.checkbox(f"compare_param_1_{name}").set_value(True).run()
         assert not app.exception, f"{name} raised"
         assert any(item.startswith(name) for item in trace_names(app)), f"{name} not plotted"
 
@@ -490,7 +490,7 @@ def test_several_compare_parameters_are_drawn_together() -> None:
     """Checkboxes mean more than one can be compared at a time."""
     app = with_files(IDEAL, LOSSY)
 
-    after = app.checkbox("compare_param_S11").set_value(True).run()
+    after = app.checkbox("compare_param_1_S11").set_value(True).run()
     names = trace_names(after)
 
     assert any(name.startswith("S21") for name in names)
@@ -644,8 +644,83 @@ def test_engineering_terms_are_not_translated() -> None:
 def test_the_difference_panel_is_absent_when_there_is_nothing_to_show() -> None:
     """Two sweeps that share no frequency have no difference to draw."""
     app = with_files(IDEAL, COUPLED)
-    offset = app.checkbox("compare_param_S21")  # keep the default selection
+    offset = app.checkbox("compare_param_1_S21")  # keep the default selection
 
     assert offset is not None
     # ideal and coupled DO share points, so this one has a difference panel.
     assert any("Difference" in name or "-" in name for name in trace_names(app))
+
+
+# ------------------------------------------------------ comparison sets
+
+
+def test_one_comparison_set_exists_by_default() -> None:
+    app = shared(IDEAL, LOSSY)
+
+    assert app.radio("active_set_name").options == ["Comparison 1"]
+
+
+def test_a_second_comparison_set_can_be_added_and_becomes_active() -> None:
+    app = with_files(IDEAL, LOSSY)
+
+    after = app.button("set_add").click().run()
+
+    assert not after.exception
+    assert after.radio("active_set_name").options == ["Comparison 1", "Comparison 2"]
+    assert after.radio("active_set_name").value == "Comparison 2"
+
+
+def test_each_set_keeps_its_own_files_and_parameters() -> None:
+    """The point of several sets: holding two comparisons side by side."""
+    app = with_files(IDEAL, LOSSY, MISMATCHED)
+    app = app.button("set_add").click().run()
+
+    app = app.checkbox("compare_param_2_S11").set_value(True).run()
+    app = (
+        app.multiselect("compare_files_2")
+        .set_value(
+            [
+                "line_ideal_10mm",
+                "line_mismatched_50mm",
+            ]
+        )
+        .run()
+    )
+    second = trace_names(app)
+
+    first = trace_names(app.radio("active_set_name").set_value("Comparison 1").run())
+
+    assert any("S11" in name for name in second)
+    assert any("line_mismatched_50mm" in name for name in second)
+    assert not any("S11" in name for name in first), "set 1 must be untouched"
+    assert any("line_lossy_10mm" in name for name in first)
+
+
+def test_switching_sets_does_not_reset_the_selection() -> None:
+    """The reason this is a radio and not st.tabs.
+
+    Streamlit rebuilds tabs on every rerun and snaps back to the first, so a
+    control inside a later tab would bounce the user away on every click.
+    """
+    app = with_files(IDEAL, LOSSY).button("set_add").click().run()
+
+    after = app.checkbox("compare_param_2_S11").set_value(True).run()
+
+    assert after.radio("active_set_name").value == "Comparison 2"
+    assert after.checkbox("compare_param_2_S11").value is True
+
+
+def test_a_set_can_be_deleted() -> None:
+    app = with_files(IDEAL, LOSSY).button("set_add").click().run()
+
+    after = app.button("set_delete").click().run()
+
+    assert not after.exception
+    assert after.radio("active_set_name").options == ["Comparison 1"]
+
+
+def test_the_last_set_cannot_be_deleted() -> None:
+    """Removing the only comparison would leave the tab with nothing in it."""
+    app = shared(IDEAL, LOSSY)
+
+    assert app.button("set_delete").disabled is True

@@ -120,6 +120,19 @@ _TEXT: dict[str, dict[Language, str]] = {
         "en": "Tick at least one parameter on the left to plot it.",
         "pt": "Marque ao menos um parâmetro à esquerda para plotá-lo.",
     },
+    "sets.strip": {"en": "Comparison", "pt": "Comparação"},
+    "sets.add": {"en": "+ New", "pt": "+ Nova"},
+    "sets.add_help": {
+        "en": "Hold another comparison alongside this one, with its own files and parameters.",
+        "pt": "Mantenha outra comparação ao lado desta, com seus próprios arquivos e parâmetros.",
+    },
+    "sets.delete": {"en": "Delete", "pt": "Excluir"},
+    "sets.delete_help": {
+        "en": "Remove the comparison shown. The last one cannot be removed.",
+        "pt": "Remove a comparação exibida. A última não pode ser removida.",
+    },
+    "sets.rename": {"en": "Name", "pt": "Nome"},
+    "sets.default_name": {"en": "Comparison", "pt": "Comparação"},
     # ---------------------------------------------------------- compare
     "compare.need_two_files": {
         "en": "Load at least two files to compare them.",

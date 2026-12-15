@@ -488,18 +488,119 @@ def _export_row(network: NetworkFile) -> None:
 # ------------------------------------------------------------- compare tab
 
 
+def _comparison_sets() -> list[dict[str, str]]:
+    """Return the comparison sets, creating the first one on demand."""
+    return list(
+        st.session_state.setdefault(
+            "comparison_sets", [{"id": "1", "name": f"{_t('sets.default_name')} 1"}]
+        )
+    )
+
+
+def _add_comparison_set() -> None:
+    """Append a set and make it the active one.
+
+    Run as a button callback rather than inline. Streamlit refuses to let a
+    widget's key be written once that widget has been instantiated, and
+    callbacks run before the widgets are built on the following rerun, which
+    is the only point at which ``active_set_name`` can be set.
+    """
+    sets = list(st.session_state.get("comparison_sets", []))
+    fresh = str(max((int(item["id"]) for item in sets), default=0) + 1)
+    name = f"{_t('sets.default_name')} {fresh}"
+    sets.append({"id": fresh, "name": name})
+    st.session_state["comparison_sets"] = sets
+    st.session_state["active_set_name"] = name
+
+
+def _delete_comparison_set() -> None:
+    """Remove the set being shown, keeping at least one."""
+    sets = list(st.session_state.get("comparison_sets", []))
+    if len(sets) <= 1:
+        return
+
+    active = st.session_state.get("active_set_name")
+    remaining = [item for item in sets if item["name"] != active]
+    if not remaining:
+        return
+
+    st.session_state["comparison_sets"] = remaining
+    st.session_state["active_set_name"] = remaining[0]["name"]
+
+
+def _set_strip() -> str:
+    """Render the strip of comparison sets and return the active one's id.
+
+    A horizontal radio rather than ``st.tabs``: Streamlit rebuilds tabs on
+    every rerun and snaps back to the first, so a control inside the third tab
+    would bounce the user to the first on every click. This reads like a tab
+    strip and keeps its place.
+    """
+    sets = _comparison_sets()
+    by_name = {item["name"]: item["id"] for item in sets}
+
+    strip, add, remove = st.columns([6, 1, 1])
+
+    with strip:
+        chosen = str(
+            st.radio(
+                _t("sets.strip"),
+                options=list(by_name),
+                horizontal=True,
+                key="active_set_name",
+                label_visibility="collapsed",
+            )
+        )
+
+    with add:
+        st.button(
+            _t("sets.add"),
+            key="set_add",
+            width="stretch",
+            help=_t("sets.add_help"),
+            on_click=_add_comparison_set,
+        )
+
+    with remove:
+        st.button(
+            _t("sets.delete"),
+            key="set_delete",
+            width="stretch",
+            disabled=len(sets) == 1,
+            help=_t("sets.delete_help"),
+            on_click=_delete_comparison_set,
+        )
+
+    return by_name.get(chosen, sets[0]["id"])
+
+
 def _compare_tab(networks: list[NetworkFile], height: int, width: float) -> None:
     """Overlay parameters across files, with interpolation offered, not demanded."""
     if len(networks) < _MIN_FILES_TO_COMPARE:
         st.info(_t("compare.need_two_files"))
         return
 
+    active = _set_strip()
+    _compare_set(networks, height, width, set_id=active)
+
+
+def _compare_set(networks: list[NetworkFile], height: int, width: float, *, set_id: str) -> None:
+    """Render one comparison set.
+
+    Every widget key carries the set id, so each set keeps its own files,
+    parameters and interpolation choice without any of that being copied into
+    session state by hand: Streamlit already stores a widget's value under its
+    key, and a per-set key is all the separation needed.
+    """
     labels = [network.label for network in networks]
     files, options = st.columns([3, 1])
 
     with files:
         chosen = st.multiselect(
-            _t("compare.files"), options=labels, default=labels[:2], key="compare_files"
+            _t("compare.files"),
+            options=labels,
+            default=labels[:2],
+            key=f"compare_files_{set_id}",
         )
     if len(chosen) < _MIN_FILES_TO_COMPARE:
         st.info(_t("compare.choose_two"))
@@ -511,12 +612,14 @@ def _compare_tab(networks: list[NetworkFile], height: int, width: float) -> None
         interpolate = bool(
             st.checkbox(
                 _t("compare.interpolate"),
-                key="compare_interpolate",
+                key=f"compare_interpolate_{set_id}",
                 help=_t("compare.interpolate_help"),
             )
         )
 
-    specs = _parameter_checkboxes(selected[0], key="compare_param", default=["S21"], columns=4)
+    specs = _parameter_checkboxes(
+        selected[0], key=f"compare_param_{set_id}", default=["S21"], columns=4
+    )
     if not specs:
         st.info(_t("control.pick_one"))
         return
@@ -536,11 +639,11 @@ def _compare_tab(networks: list[NetworkFile], height: int, width: float) -> None
     overlap = comparisons[0].overlap_hz
     if overlap is not None and not comparisons[0].aligned:
         interactive.shaded_band(figure, overlap[0] / 1e9, overlap[1] / 1e9)
-    _show_chart(figure, width, key="compare_chart")
+    _show_chart(figure, width, key=f"compare_chart_{set_id}")
 
     _compare_status(comparisons)
     _observations_panel(state.interpret_comparison(comparisons[0]), title=_t("reading.comparison"))
-    _compare_downloads(comparisons[0], specs[0])
+    _compare_downloads(comparisons[0], specs[0], set_id=set_id)
 
 
 def _compare_status(comparisons: list[Comparison]) -> None:
@@ -568,7 +671,7 @@ def _compare_status(comparisons: list[Comparison]) -> None:
         st.warning(_t("compare.no_difference"))
 
 
-def _compare_downloads(comparison: Comparison, spec: ParameterSpec) -> None:
+def _compare_downloads(comparison: Comparison, spec: ParameterSpec, *, set_id: str) -> None:
     """Offer the comparison as data and as a fixed image."""
     frame = comparison_to_dataframe(comparison)
     first, second = st.columns(2)
@@ -579,11 +682,13 @@ def _compare_downloads(comparison: Comparison, spec: ParameterSpec) -> None:
             file_name=f"comparison_{spec.label}.csv",
             mime="text/csv",
             help=_t("compare.csv_help"),
-            key="compare_csv",
+            key=f"compare_csv_{set_id}",
         )
     with second:
         _download_png(
-            plot_comparison(comparison), name=f"comparison_{spec.label}.png", key="compare_png"
+            plot_comparison(comparison),
+            name=f"comparison_{spec.label}.png",
+            key=f"compare_png_{set_id}",
         )
 
     with st.expander(_t("compare.table")):
