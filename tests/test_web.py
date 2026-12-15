@@ -468,3 +468,140 @@ def test_a_newly_created_tab_control_does_not_add_or_close_a_comparison() -> Non
     assert next_comparisons("cmp-add", held, 0) is None
     assert next_comparisons({"kind": "cmp-close", "id": "2"}, held, None) is None
     assert next_comparisons({"kind": "cmp-open", "id": "1"}, held, 0) is None
+
+
+# ------------------------------------------------------------- the downloads
+
+
+def test_the_sparameter_csv_holds_every_point() -> None:
+    from si_toolkit.gui import exports
+
+    network = load_network(LOSSY)
+    text = exports.sparameters_csv(network)
+    lines = text.strip().splitlines()
+
+    assert lines[0].startswith("frequency_hz")
+    assert len(lines) == network.frequency.n_points + 1
+
+
+def test_the_summary_json_parses_and_carries_the_numbers() -> None:
+    from si_toolkit.gui import exports
+
+    payload = json.loads(exports.summary_json(load_network(MISMATCHED)))
+
+    assert payload["ports"] == 2
+    assert payload["frequency"]["points"] == 400
+    assert payload["reflection"][0]["worst_return_loss_db"] == pytest.approx(8.3, abs=0.05)
+
+
+def test_the_summary_json_is_english_whatever_the_page_shows() -> None:
+    """An export is archive-facing: its wording must not follow a browser."""
+    from si_toolkit.gui import exports
+
+    payload = json.loads(exports.summary_json(load_network(LOSSY)))
+
+    assert "positive for a passive device" in payload["conventions"]["return_loss_db"]
+
+
+def test_the_report_zip_contains_the_whole_folder() -> None:
+    import io
+    import zipfile
+
+    from si_toolkit.gui import exports
+
+    archive = zipfile.ZipFile(io.BytesIO(exports.report_zip(load_network(LOSSY))))
+
+    assert set(archive.namelist()) == {
+        "summary.json",
+        "sparameters.csv",
+        "reflection.png",
+        "transmission.png",
+        "sparameters_selected.csv",
+    }
+    assert archive.read("reflection.png").startswith(b"\x89PNG")
+    assert json.loads(archive.read("summary.json"))["ports"] == 2
+
+
+def test_a_one_port_report_leaves_out_the_transmission() -> None:
+    """A termination has no transmission, so the zip must not claim one."""
+    import io
+    import zipfile
+
+    from si_toolkit.gui import exports
+
+    network = load_network(DATA_DIR / "termination_60ohm.s1p")
+    archive = zipfile.ZipFile(io.BytesIO(exports.report_zip(network)))
+
+    assert "transmission.png" not in archive.namelist()
+    assert "reflection.png" in archive.namelist()
+
+
+@pytest.mark.parametrize("kind", ["magnitude", "phase", "groupdelay"])
+def test_every_chart_kind_exports_a_png(kind: str) -> None:
+    from si_toolkit.gui import exports
+
+    network = load_network(LOSSY)
+    specs = [spec for spec in state.available_parameters(network) if spec.label == "S21"]
+
+    assert exports.chart_png(network, specs, kind).startswith(b"\x89PNG")
+
+
+def test_the_comparison_csv_keeps_a_row_per_sampled_frequency() -> None:
+    from si_toolkit.core.compare import compare
+    from si_toolkit.gui import exports
+
+    comparison = compare([load_network(IDEAL), load_network(LOSSY)], 2, 1)
+    lines = exports.comparison_csv(comparison).strip().splitlines()
+
+    assert "frequency_hz" in lines[0]
+    assert len(lines) == len(comparison.frequency) + 1
+
+
+def test_the_comparison_png_is_a_png() -> None:
+    from si_toolkit.core.compare import compare
+    from si_toolkit.gui import exports
+
+    comparison = compare([load_network(IDEAL), load_network(LOSSY)], 2, 1)
+
+    assert exports.comparison_png(comparison).startswith(b"\x89PNG")
+
+
+def test_binary_payloads_are_handed_over_as_base64() -> None:
+    """Dash sends a file as JSON, so bytes have to be encoded to reach it."""
+    import base64
+
+    from si_toolkit.gui import exports
+
+    payload = exports.as_download(b"\x89PNG\r\n", "probe.png")
+
+    assert payload["base64"] is True
+    assert base64.b64decode(payload["content"]) == b"\x89PNG\r\n"
+    assert payload["filename"] == "probe.png"
+
+
+def test_text_payloads_are_handed_over_as_text() -> None:
+    from si_toolkit.gui import exports
+
+    payload = exports.as_download("a,b\n1,2\n", "probe.csv")
+
+    assert payload["base64"] is False
+    assert payload["content"] == "a,b\n1,2\n"
+
+
+def test_the_browser_and_the_command_line_write_the_same_file(tmp_path: Path) -> None:
+    """The point of routing exports through the same writers.
+
+    A figure read in the browser and a figure written from a script have to
+    be the same number, and the simplest way to guarantee that is for the two
+    to call one function.
+    """
+    from si_toolkit.gui import exports
+    from si_toolkit.report.exporters import write_summary_json
+
+    network = load_network(MISMATCHED)
+    written = tmp_path / "summary.json"
+    write_summary_json(network, written)
+
+    assert json.loads(exports.summary_json(network)) == json.loads(
+        written.read_text(encoding="utf-8")
+    )

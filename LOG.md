@@ -547,3 +547,40 @@ The lesson is not about frameworks. It is that an interface was built, tested
 and reported as finished without anybody ever looking at it, and the tests all
 passed the whole time. Screenshots are cheap now - `playwright` is installed
 and the journeys already drive a browser. Look at the page.
+
+---
+
+## 2026-12-15 (late) — the downloads came back
+
+The Dash rewrite had dropped the chart PNG button and the Analyze export row.
+Both are back, through a new `gui/exports.py` of pure functions from a network
+to bytes - the same writers `si-tool report` uses, so a file taken from the
+browser is byte-for-byte a file produced from the terminal, and a test asserts
+exactly that by comparing the two.
+
+Analyze offers Chart (PNG), S-parameters (CSV), Summary (JSON) and Full report
+(ZIP). Compare offers the comparison table and its chart, with the parameter
+they carry **named and chosen** rather than silently taken to be the first.
+
+Exports stay in English whatever the page shows. An export gets mailed,
+committed and opened later on someone else's machine; wording that followed a
+browser setting would be a defect.
+
+**Two more faults of the same family, found by looking.**
+
+- The download callback read `analyze-file` through `State`, and that control
+  does not exist while Compare is the open tab, so the browser logged a
+  `ReferenceError` on every Compare visit. What Analyze is showing now goes
+  through a `dcc.Store` that is always present.
+- Dash's dropdown trigger is itself a `<button>`, and the parameter chooser is
+  hidden when there is only one parameter - so a plain `.downloads button`
+  selector found an invisible element first. Narrowed to the row's own
+  buttons.
+
+The browser journeys now click all four Analyze downloads, catch each file and
+check it really is a PNG, a CSV, JSON and a zip; one more proves that redrawing
+the page - changing the language - starts no download, which is the same
+newly-created-button trap guarded everywhere else.
+
+1260 tests pass (1175 without the `[gui]` extra), ruff and `mypy --strict`
+clean.

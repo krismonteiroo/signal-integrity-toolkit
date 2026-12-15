@@ -25,6 +25,8 @@ if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
 __all__ = [
     "CLOSE_GLYPH",
     "VERDICT_MARK",
+    "comparison_download_row",
+    "download_row",
     "file_row",
     "observation_list",
     "parameter_toggles",
@@ -270,6 +272,91 @@ def observation_list(observations: list[Any], language: Language) -> html.Div:
         )
     )
     return html.Div(rows)
+
+
+def download_row(group: str, language: Language, has_transmission: bool) -> html.Div:
+    """Return the downloads offered beside the data they describe.
+
+    Beside it rather than in a tab of their own: an export is the end of
+    reading a file, not a separate activity.
+    """
+    offered = [
+        ("png", translate("export.chart", language)),
+        ("csv", translate("export.sparameters", language)),
+        ("json", translate("export.summary", language)),
+        ("zip", translate("export.report", language)),
+    ]
+    return html.Div(
+        className="card",
+        children=[
+            html.H3(translate("export.heading", language)),
+            html.Div(
+                className="downloads",
+                children=[
+                    html.Button(
+                        label,
+                        id={"kind": group, "what": what},
+                        className="plain",
+                        n_clicks=0,
+                    )
+                    for what, label in offered
+                ],
+            ),
+            html.Div(translate("export.same_as_cli", language), className="hint"),
+        ],
+    )
+
+
+def comparison_download_row(names: list[str], language: Language) -> html.Div:
+    """Return the downloads for a comparison, naming the parameter they carry.
+
+    A CSV and a PNG each hold one parameter. When several are on the chart
+    the one being taken is chosen rather than silently taken to be the first,
+    which is what the page used to do with nothing on the buttons to say so.
+    """
+    # One dropdown always, hidden when there is nothing to choose between:
+    # the callback reads its value either way, and two components may not
+    # share an id.
+    chooser = html.Div(
+        [
+            html.Label(translate("compare.download_for", language)),
+            dcc.Dropdown(
+                id="cmp-download-for",
+                options=[{"label": name, "value": name} for name in names],
+                value=names[0] if names else None,
+                clearable=False,
+                style={"minWidth": "150px"},
+            ),
+        ],
+        style={} if len(names) > 1 else {"display": "none"},
+    )
+
+    return html.Div(
+        className="card",
+        children=[
+            html.H3(translate("export.heading", language)),
+            html.Div(
+                className="downloads",
+                style={"alignItems": "flex-end"},
+                children=[
+                    chooser,
+                    html.Button(
+                        translate("compare.csv", language),
+                        id={"kind": "cmp-dl", "what": "csv"},
+                        className="plain",
+                        n_clicks=0,
+                    ),
+                    html.Button(
+                        translate("export.chart", language),
+                        id={"kind": "cmp-dl", "what": "png"},
+                        className="plain",
+                        n_clicks=0,
+                    ),
+                ],
+            ),
+            html.Div(translate("compare.csv_help", language), className="hint"),
+        ],
+    )
 
 
 def message(text: str, kind: str = "note") -> html.Div:

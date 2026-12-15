@@ -22,6 +22,7 @@ from __future__ import annotations
 import socket
 import threading
 from collections.abc import Iterator
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -112,9 +113,28 @@ def open_sample(page: Page, name: str) -> None:
     page.wait_for_timeout(600)
 
 
+#: Controls that exist for the whole life of the page. A Dash notice naming
+#: one of these is a real fault - it means a callback ran before the control
+#: it reads was built - whereas one naming a control of the tab that is not
+#: currently open is Dash's ordinary diagnostic for per-tab content, which is
+#: what ``suppress_callback_exceptions`` exists for.
+PERSISTENT = ("height", "width", "samples", "upload", "file-list", "refresh", "language")
+
+
 def errors_on(page: Any) -> list[str]:
-    """Return the JavaScript errors the page has logged."""
-    return list(dict.fromkeys(page.console_errors))
+    """Return the JavaScript errors worth failing a test over."""
+    return [text for text in dict.fromkeys(page.console_errors) if "nonexistent object" not in text]
+
+
+def missing_object_notices(page: Any) -> list[str]:
+    """Return Dash's notices about callbacks reading a control that is absent."""
+    return [text for text in dict.fromkeys(page.console_errors) if "nonexistent object" in text]
+
+
+def names_a_persistent_control(notice: str) -> bool:
+    """Return whether a notice is about a control that should always exist."""
+    head = notice.split("The string ids")[0]
+    return any(f"`{name}`" in head for name in PERSISTENT)
 
 
 # ------------------------------------------------------------- the empty page
@@ -124,6 +144,34 @@ def test_the_page_opens_without_a_javascript_error(page: Page) -> None:
     """The check that would have caught the callbacks wired to nothing."""
     assert page.locator(".topbar").is_visible()
     assert errors_on(page) == []
+    # With nothing loaded there is no Analyze content, so Dash reasonably
+    # notes that its callbacks have nothing to read. What must never be
+    # missing is a control the layout itself provides.
+    assert not [
+        notice for notice in missing_object_notices(page) if names_a_persistent_control(notice)
+    ]
+
+
+def test_no_callback_ever_reads_a_control_that_should_already_exist(page: Page) -> None:
+    """The guard that caught the original defect, kept sharp.
+
+    The height slider and the sample picker were once drawn by a callback,
+    so every callback reading them fired before they existed. Dash reports
+    that in the browser and nowhere else. Per-tab controls coming and going
+    is normal and expected; a persistent one being absent is not.
+    """
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
+    page.wait_for_timeout(2500)
+    page.locator(".dash-tabs").get_by_text("Analyze", exact=True).click()
+    page.wait_for_timeout(2500)
+
+    offending = [
+        notice for notice in missing_object_notices(page) if names_a_persistent_control(notice)
+    ]
+
+    assert offending == [], f"a callback ran before its control existed: {offending}"
 
 
 def test_the_corner_carries_refresh_and_two_flags(page: Page) -> None:
@@ -252,7 +300,7 @@ def test_comparisons_are_tabs_with_a_plus_and_a_close(page: Page) -> None:
     """Asked for: like a browser. A + beside the tabs, an x on each tab."""
     open_sample(page, SAMPLE_A)
     open_sample(page, SAMPLE_B)
-    page.get_by_text("Compare", exact=True).first.click()
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
     page.wait_for_selector(".cmpstrip", timeout=30_000)
 
     assert page.locator(".cmptab").count() == 1
@@ -271,7 +319,7 @@ def test_a_new_comparison_is_the_one_you_land_on(page: Page) -> None:
     """Streamlit always reopened a rebuilt strip on its first tab."""
     open_sample(page, SAMPLE_A)
     open_sample(page, SAMPLE_B)
-    page.get_by_text("Compare", exact=True).first.click()
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
     page.wait_for_selector(".cmpstrip", timeout=30_000)
 
     page.click("#cmp-add")
@@ -283,7 +331,7 @@ def test_a_new_comparison_is_the_one_you_land_on(page: Page) -> None:
 def test_a_comparison_can_be_closed_from_its_tab(page: Page) -> None:
     open_sample(page, SAMPLE_A)
     open_sample(page, SAMPLE_B)
-    page.get_by_text("Compare", exact=True).first.click()
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
     page.wait_for_selector(".cmpstrip", timeout=30_000)
     page.click("#cmp-add")
     page.wait_for_timeout(2000)
@@ -298,7 +346,7 @@ def test_a_comparison_can_be_closed_from_its_tab(page: Page) -> None:
 def test_comparing_draws_an_overlay_and_a_difference(page: Page) -> None:
     open_sample(page, SAMPLE_A)
     open_sample(page, SAMPLE_B)
-    page.get_by_text("Compare", exact=True).first.click()
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
     page.wait_for_selector("#cmp-body .js-plotly-plot", timeout=30_000)
     page.wait_for_selector("#cmp-body .obs", timeout=30_000)
 
@@ -337,3 +385,61 @@ def test_the_engineering_vocabulary_stays_english_in_portuguese(page: Page) -> N
     assert "return loss" in body
     assert "group delay" in body
     assert "s21" in body
+
+
+# -------------------------------------------------------------- downloading
+
+
+def test_every_analyze_download_hands_over_a_file(page: Page) -> None:
+    """Four buttons, four files, each caught and checked for what it claims."""
+    open_sample(page, SAMPLE_A)
+    page.wait_for_selector(".downloads > button", timeout=30_000)
+
+    wanted = {
+        "chart": (".png", b"\x89PNG"),
+        "S-parameters": (".csv", b"frequency_hz"),
+        "Summary": (".json", b"{"),
+        "Full report": (".zip", b"PK"),
+    }
+
+    for label, (suffix, opening) in wanted.items():
+        with page.expect_download(timeout=60_000) as caught:
+            page.locator(".downloads > button", has_text=label).first.click()
+        download = caught.value
+
+        assert download.suggested_filename.endswith(suffix), label
+        body = Path(download.path()).read_bytes()
+        assert body.startswith(opening), f"{label} is not {suffix}"
+
+    assert errors_on(page) == []
+
+
+def test_redrawing_the_page_does_not_start_a_download(page: Page) -> None:
+    """A newly created button is not a pressed one, downloads included."""
+    open_sample(page, SAMPLE_A)
+    page.wait_for_selector(".downloads > button", timeout=30_000)
+
+    started: list[object] = []
+    page.on("download", started.append)
+
+    page.click("#lang-pt")
+    page.wait_for_timeout(3000)
+
+    assert started == [], "changing the language started a download"
+    assert SAMPLE_A in page.locator("#file-list").inner_text()
+
+
+def test_the_comparison_download_names_its_parameter(page: Page) -> None:
+    """A CSV holds one parameter, so which one must not be left to chance."""
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
+    page.wait_for_selector("#cmp-body", timeout=30_000)
+    page.wait_for_selector("#cmp-body .downloads > button", timeout=60_000)
+
+    with page.expect_download(timeout=60_000) as caught:
+        page.locator("#cmp-body .downloads > button").first.click()
+    download = caught.value
+
+    assert download.suggested_filename == "comparison_S21.csv"
+    assert Path(download.path()).read_bytes().startswith(b"frequency_hz")

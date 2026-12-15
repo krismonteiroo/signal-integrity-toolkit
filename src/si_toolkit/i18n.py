@@ -248,6 +248,7 @@ _TEXT: dict[str, dict[Language, str]] = {
         "vazias onde aquele arquivo não tem amostra.",
     },
     # ------------------------------------------------------------ exports
+    "export.heading": {"en": "Downloads", "pt": "Downloads"},
     "export.sparameters": {"en": "S-parameters (CSV)", "pt": "Parâmetros S (CSV)"},
     "export.summary": {"en": "Summary (JSON)", "pt": "Resumo (JSON)"},
     "export.report": {"en": "Full report (ZIP)", "pt": "Relatório completo (ZIP)"},

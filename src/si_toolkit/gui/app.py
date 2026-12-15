@@ -34,7 +34,7 @@ import dash
 from dash import ALL, Input, Output, State, callback_context, dcc, html
 
 from si_toolkit.errors import SIToolkitError
-from si_toolkit.gui import registry, state, views
+from si_toolkit.gui import exports, registry, state, views
 from si_toolkit.gui.views import CLOSE_GLYPH
 from si_toolkit.i18n import DEFAULT_LANGUAGE, LANGUAGES, Language, translate
 from si_toolkit.report.summary import worst_case_table
@@ -201,6 +201,11 @@ def layout() -> html.Div:
             dcc.Store(id="language", data=DEFAULT_LANGUAGE),
             dcc.Store(id="open-files", data=[]),
             dcc.Store(id="comparisons", data={"ids": ["1"], "active": "1", "config": {}}),
+            # What Analyze is currently showing, kept where it is always
+            # reachable. The download used to read the controls directly,
+            # which the browser reported as an error whenever Compare was the
+            # open tab and those controls did not exist.
+            dcc.Store(id="analyze-selection", data={}),
             dcc.Download(id="download"),
             views.topbar(),
             html.Div(
@@ -490,6 +495,35 @@ def register(app: dash.Dash) -> None:
             return _compare_page(networks, code, int(height or 430), comparisons)
         return _analyze_page(networks, code)
 
+    @app.callback(
+        Output("download", "data"),
+        Input({"kind": "dl", "what": ALL}, "n_clicks"),
+        State("analyze-selection", "data"),
+        State("open-files", "data"),
+        prevent_initial_call=True,
+    )
+    def _download(_clicks: Any, selection: Any, keys: Any) -> Any:
+        trigger = callback_context.triggered_id
+        # A button that has merely been redrawn is not a button that was
+        # pressed; without this every redraw would start four downloads.
+        if not isinstance(trigger, dict) or not _clicks_behind():
+            raise dash.exceptions.PreventUpdate
+
+        showing = selection or {}
+        networks = registry.networks(list(keys or []))
+        chosen = next((item for item in networks if item.label == showing.get("label")), None)
+        if chosen is None:
+            raise dash.exceptions.PreventUpdate
+
+        names = list(showing.get("params") or [])
+        kind = showing.get("kind", "magnitude")
+        specs = [spec for spec in state.available_parameters(chosen) if spec.label in names]
+
+        try:
+            return _analyze_download(chosen, specs, str(kind or "magnitude"), str(trigger["what"]))
+        except SIToolkitError:
+            raise dash.exceptions.PreventUpdate from None
+
     _register_analysis(app)
     _register_comparison(app)
 
@@ -615,6 +649,7 @@ def _register_analysis(app: dash.Dash) -> None:
 
     @app.callback(
         Output("analyze-body", "children"),
+        Output("analyze-selection", "data"),
         Input("analyze-file", "value"),
         Input("analyze-kind", "value"),
         Input("analyze-band", "value"),
@@ -662,6 +697,8 @@ def _register_analysis(app: dash.Dash) -> None:
             ),
         ]
 
+        blocks.append(views.download_row("dl", code, chosen.n_ports > 1))
+
         reading = state.interpret_network(chosen, language=code)
         if reading:
             blocks.append(
@@ -673,7 +710,7 @@ def _register_analysis(app: dash.Dash) -> None:
                     ],
                 )
             )
-        return blocks
+        return blocks, {"label": chosen.label, "kind": str(kind or "magnitude"), "params": names}
 
 
 def _chart(
@@ -919,7 +956,71 @@ def _register_comparison(app: dash.Dash) -> None:
                     ],
                 )
             )
+
+        blocks.append(
+            views.comparison_download_row([item.reference.name for item in comparisons], code)
+        )
         return blocks
+
+    @app.callback(
+        Output("download", "data", allow_duplicate=True),
+        Input({"kind": "cmp-dl", "what": ALL}, "n_clicks"),
+        State("cmp-download-for", "value"),
+        State("cmp-files", "value"),
+        State("cmp-interpolate", "value"),
+        State({"kind": "cmp-param", "name": ALL}, "value"),
+        State("open-files", "data"),
+        prevent_initial_call=True,
+    )
+    def _download_comparison(
+        _clicks: Any, wanted: Any, chosen: Any, interpolate: Any, ticked: Any, keys: Any
+    ) -> Any:
+        trigger = callback_context.triggered_id
+        if not isinstance(trigger, dict) or not _clicks_behind():
+            raise dash.exceptions.PreventUpdate
+
+        networks = registry.networks(list(keys or []))
+        picked = [item for item in networks if item.label in (chosen or [])]
+        if len(picked) < _MIN_FILES_TO_COMPARE:
+            raise dash.exceptions.PreventUpdate
+
+        names = [name for group in (ticked or []) for name in (group or [])]
+        specs = [spec for spec in state.available_parameters(picked[0]) if spec.label in names]
+        # Which parameter the file holds is chosen rather than assumed: a CSV
+        # carries one, and handing over whichever happened to be first with
+        # nothing to say so was a defect of the previous page.
+        spec = next((item for item in specs if item.label == wanted), None) or (
+            specs[0] if specs else None
+        )
+        if spec is None:
+            raise dash.exceptions.PreventUpdate
+
+        result = state.compare_networks(picked, spec, interpolate=bool(interpolate))
+        if result.comparison is None:
+            raise dash.exceptions.PreventUpdate
+
+        if trigger["what"] == "png":
+            return exports.as_download(
+                exports.comparison_png(result.comparison), f"comparison_{spec.label}.png"
+            )
+        return exports.as_download(
+            exports.comparison_csv(result.comparison), f"comparison_{spec.label}.csv"
+        )
+
+
+def _analyze_download(
+    network: NetworkFile, specs: list[Any], kind: str, what: str
+) -> dict[str, Any]:
+    """Return the Dash payload for one of the Analyze downloads."""
+    if what == "png":
+        return exports.as_download(
+            exports.chart_png(network, specs, kind), f"{network.label}_chart.png"
+        )
+    if what == "zip":
+        return exports.as_download(exports.report_zip(network), f"{network.label}_report.zip")
+    if what == "json":
+        return exports.as_download(exports.summary_json(network), f"{network.label}_summary.json")
+    return exports.as_download(exports.sparameters_csv(network), f"{network.label}_sparameters.csv")
 
 
 def build_app() -> dash.Dash:
