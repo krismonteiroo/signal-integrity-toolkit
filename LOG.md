@@ -4,6 +4,68 @@ Session continuation log. Newest entries at the top.
 
 ---
 
+## 2026-12-16 — The parameter picker becomes readable
+
+**Status:** 1540 tests passing. Ruff, format and mypy --strict clean across
+35 source files. Nothing pushed; no remote.
+
+The S-matrix picker shipped on 14/12 was usable but not readable. Kris used
+it and named five things; all five were changed and all five were checked in
+a real browser before this entry was written.
+
+**All toggles.** It was one-way: pressing it twice did nothing, so the only
+way back was Clear, which took everything. A line fully on now turns off; a
+line partly on fills up first, because filling is the common intent.
+
+**Cells carry their own names.** Reading S23 off a row index and a column
+index is one mental step too many. The name is what is being chosen, so it
+is what is written in the cell.
+
+**A line underneath says what is on the chart.** The grid is quick to set and
+slow to read - the eye has to walk it - so the selection is spelled out in
+the order an engineer says it: reflections, then paths, then mixed-mode, with
+a count. Clear moved onto that line, because that line is what it clears.
+Empty reads "Nothing selected" rather than showing a blank strip.
+
+**The capped grid lies down.** Above eight ports only the reflections and the
+paths from port 1 are offered, and those were one row *per port* - forty rows
+for a forty-port file, a control taller than the screen. Turned on its side
+it is two rows named in words ("Reflection", "From port 1"), the ports run
+along the columns, and the overflow it needs is sideways. The row heading is
+sticky, so its All is still reachable at column forty. This is what Kris
+asked for when he asked to invert the axes, and it is the only place the
+inversion actually buys anything: the square matrix was never the tall one.
+
+**TDR puts the matrix away.** The TDR chart reads a single parameter chosen
+in its own box above the plot. Leaving the matrix on screen offered a choice
+the view does not act on, which is worse than offering none.
+
+**One bug found while checking.** The Compare picker is rebuilt by its own
+callback and that callback was never passed the language, so it read "All"
+and "Clear" beside an otherwise Portuguese page. It takes the language now,
+and a journey test holds the selection across the switch so the fix cannot
+quietly start costing the user their ticks.
+
+**Browser checks, not inferences.** Four Playwright runs against a live
+server: a two-port, a four-port, the forty-port probe, and the Compare tab in
+both languages. Screenshots were read each time. Three new journey tests and
+six new unit tests cover what those runs exercised.
+
+**Also in this entry.** The local measurement directory is no longer named
+anywhere in this file. It is named in `.gitignore`, which is where it needs
+to be, and nowhere in documentation - Kris's instruction, which this file had
+been quietly breaking in five places.
+
+**Still open.** CI has never executed, because there is no remote. The README
+has no screenshots. Nothing is published, and no remote repository exists.
+
+**How to resume.** The picker is finished unless Kris says otherwise. Next is
+the rest of the visual polish, then the GitHub repository and a README with
+images - he wants it close in style to the storytold repos, and an example
+link is still needed to calibrate that.
+
+---
+
 ## 2026-12-14 — Interactive charts and comparison across different ranges
 
 **Status:** 389 tests passing, 339 of them without the optional extra. Ruff,
@@ -62,14 +124,16 @@ clean. Still no remote and nothing pushed.
 Kris authorised a full history rewrite. Two changes applied to all 15 commits
 with `git filter-repo`:
 
-- **`data_examples/` removed from every commit.** The measured Touchstone
-  files - his own and a vendor's - are no longer reachable from any commit, so
-  a push cannot publish them. The 42 files remain on disk, untracked and
-  ignored, and stay useful for local checks against real measurements.
+- **The local measurement directory removed from every commit.** Those
+  Touchstone files are no longer reachable from any commit, so a push cannot
+  publish them. They remain on disk, untracked and ignored, and stay useful
+  for local checks against real measurements. The directory is named in
+  `.gitignore` and nowhere else; by Kris's instruction it is not named in
+  documentation, this file included.
 - **The `Co-Authored-By: Claude` trailer stripped** from every commit message.
 
 One message was rewritten rather than merely trimmed: the commit that
-untracked `data_examples` described a cleanup that no longer corresponds to
+untracked that directory described a cleanup that no longer corresponds to
 anything in the history, so it now simply states that the directory is
 ignored.
 
@@ -77,7 +141,7 @@ ignored.
 HEAD is unchanged, `2a7c38c3e81b3031ace064220944f27943cda220`, before and
 after: the history changed while the current snapshot did not move a byte.
 Alongside it: 15 commits preserved, 64 tracked files, zero objects matching
-`data_examples` reachable from anywhere, zero remaining trailers, zero
+that directory reachable from anywhere, zero remaining trailers, zero
 unreachable objects, and `.git` down from 6.3 MB to 656 kB. The full suite was
 re-run afterwards.
 
@@ -135,7 +199,8 @@ names. No screenshots in the README, because none have been taken and
 fabricating them is not acceptable.
 
 **Still open at the time of writing.** CI has never executed. The history
-still carries `data_examples/` and must be cleaned before any push. Nothing
+still carries the local measurement directory and must be cleaned before
+any push. Nothing
 is published. *(The history was cleaned later the same day - see the entry
 at the top of this file.)*
 
@@ -176,8 +241,8 @@ To test that on shippable data, `reference.py` gained an open-circuited stub
 model and the datasets gained `resonator_stub_10ghz.s2p`, a synthetic analogue
 of a measured resonator.
 
-**Third-party data.** A `data_examples/` directory of measured files appeared
-in the working tree mid-session and was swept into one commit by `git add -A`.
+**Third-party data.** A directory of measured files appeared in the working
+tree mid-session and was swept into one commit by `git add -A`.
 Kris initially chose a removal commit over a history rewrite, so the files
 were untracked and ignored but remained reachable in the commit that had
 added them. *(He authorised the rewrite on 14/12 and the history no longer
