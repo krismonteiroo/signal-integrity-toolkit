@@ -752,3 +752,44 @@ def test_gating_draws_raw_and_gated_together(page: Page) -> None:
     assert "raw" in body and "gated" in body, "both traces in the legend"
     assert "does not undo the masking" in body, "the limitation is stated"
     assert errors_on(page) == []
+
+
+def test_an_uploaded_vna_sweep_reaches_tdr_through_the_resample_option(
+    page: Page, tmp_path: Path
+) -> None:
+    """The field case, end to end: a real VNA grid, uploaded, refused, fixed.
+
+    10 MHz start on a 12.4975 MHz step is off the harmonic grid; the page
+    must say so, point at the option, and produce the profile once it is on.
+    """
+    import numpy as np
+
+    from si_toolkit.core.reference import stepped_line_network
+
+    hz = 10e6 + np.arange(1600, dtype=np.float64) * 12.4975e6
+    network = stepped_line_network(
+        hz, [(50.0, 0.010), (75.0, 0.015), (50.0, 0.010)], eps_eff=3.6, name="vna_sweep"
+    )
+    network.write_touchstone("vna_sweep", dir=str(tmp_path), form="ri")
+    staged = tmp_path / "vna_sweep.s2p"
+    assert staged.is_file()
+
+    page.locator("#upload input[type=file]").set_input_files(str(staged))
+    page.wait_for_selector("#file-list >> text=vna_sweep", timeout=30_000)
+    page.wait_for_timeout(1000)
+
+    page.get_by_text("TDR (Z)", exact=True).click()
+    page.wait_for_timeout(3000)
+
+    body = page.locator(".main").inner_text()
+    assert "harmonic grid" in body, "the refusal names the cause"
+    assert "Resample onto the harmonic grid" in body, "and points at the way out"
+
+    page.locator("#tdr-resample input").check()
+    page.wait_for_timeout(3500)
+
+    body = page.locator(".main").inner_text()
+    assert "Largest impedance steps" in body, "the profile appeared"
+    assert "+25.0" in body or "+24.9" in body, "and it is the staircase"
+    assert "computed, not measured" in body, "the resampling is declared"
+    assert errors_on(page) == []

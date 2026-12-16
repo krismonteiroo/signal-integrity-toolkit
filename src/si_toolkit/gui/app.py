@@ -913,6 +913,7 @@ def _register_analysis(app: dash.Dash) -> None:
         Input("tdr-gate-start", "value"),
         Input("tdr-gate-stop", "value"),
         Input("tdr-rolloff", "value"),
+        Input("tdr-resample", "value"),
         Input("eps-share", "data"),
         State("open-files", "data"),
     )
@@ -930,6 +931,7 @@ def _register_analysis(app: dash.Dash) -> None:
         tdr_start: Any,
         tdr_stop: Any,
         tdr_rolloff: Any,
+        tdr_resample: Any,
         eps_share: Any,
         keys: Any,
     ) -> Any:
@@ -958,6 +960,7 @@ def _register_analysis(app: dash.Dash) -> None:
             "start_mm": float(tdr_start) if tdr_start is not None else None,
             "stop_mm": float(tdr_stop) if tdr_stop is not None else None,
             "rolloff_ps": float(tdr_rolloff) if tdr_rolloff else 25.0,
+            "resample": bool(tdr_resample),
             "eps": float(eps_share) if eps_share else 4.0,
         }
 
@@ -1109,6 +1112,21 @@ def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
                         step="any",
                         debounce=True,
                         style={"width": "100px"},
+                    ),
+                ],
+            ),
+            html.Div(
+                className="field",
+                children=[
+                    dcc.Checklist(
+                        id="tdr-resample",
+                        options=[
+                            {
+                                "label": f" {translate('tdr.resample', language)}",
+                                "value": "on",
+                            }
+                        ],
+                        value=[],
                     ),
                 ],
             ),
@@ -1372,9 +1390,13 @@ def _tdr_chart(
         gate_start_mm=settings["start_mm"],
         gate_stop_mm=settings["stop_mm"],
         rolloff_ps=settings["rolloff_ps"],
+        resample=bool(settings.get("resample")),
     )
     if outcome.raw is None:
-        return views.message(str(outcome.error), "error")
+        failed: list[Any] = [views.message(str(outcome.error), "error")]
+        if "harmonic grid" in str(outcome.error):
+            failed.append(views.message(translate("tdr.resample_hint", language), "note"))
+        return failed
 
     profiles: list[tuple[str, Any]] = [
         (f"{spec.label} · {translate('tdr.raw', language)}", outcome.raw)
@@ -1427,6 +1449,8 @@ def _tdr_chart(
     ]
     if parts:
         children.append(html.Div(translate("tdr.steps", language, steps=parts), className="hint"))
+    if raw.resampled:
+        children.append(html.Div(translate("tdr.resampled_note", language), className="hint"))
     if outcome.gated is not None:
         children.append(html.Div(translate("tdr.gate_note", language), className="hint"))
     if outcome.error:
@@ -1794,6 +1818,7 @@ def _tdr_download(network: NetworkFile, settings: dict[str, Any], what: str) -> 
         gate_start_mm=settings.get("start_mm"),
         gate_stop_mm=settings.get("stop_mm"),
         rolloff_ps=float(settings.get("rolloff_ps", 25.0)),
+        resample=bool(settings.get("resample")),
     )
     if outcome.raw is None:
         raise dash.exceptions.PreventUpdate

@@ -836,3 +836,38 @@ re-pinning one row leaves the other row's pin alone.
 After this: polish the visuals, create the GitHub repo and a README with
 images "muito parecido com os repos do storytold" - ask for an example link
 to calibrate the style when starting that work.
+
+---
+
+## 2026-12-16 — TDR meets the real world: the harmonic-grid escape hatch
+
+**Status.** 1454 tests pass, ruff and `mypy --strict` clean. Nothing pushed.
+
+Kris fed the TDR a real measurement and got the refusal it was built to give:
+"TDR needs samples on the harmonic grid k*12.4975 MHz; this sweep starts at
+10 MHz, which is off it." Correct, and useless: a real VNA sweep is uniform
+but almost never harmonic (10 MHz start on a 12.4975 MHz step is the classic
+shape), so the precondition was rejecting essentially every measured file.
+
+**The fix follows the Compare-interpolation pattern: an explicit opt-in.**
+`harmonic_resample()` interpolates linearly onto k·Δf, strictly inside the
+measured span (the DC gap stays the DC synthesis's job), and
+`tdr_profile(resample=True)` uses it only when the grid check fails. Off by
+default - the points between the measured ones are computed - and the profile
+carries `resampled=True` so the chart declares it ("computed, not measured").
+The refusal message now names the option. In the GUI: a checkbox in the TDR
+row, and when the refusal fires with it unticked, a note points at it.
+
+Closed-form check on exactly the field grid: the staircase swept at
+10 MHz + k·12.4975 MHz reads back 50/75/50 within 0.5 ohm after resampling.
+End-to-end journey: an off-grid file is uploaded through the real browser,
+the refusal names the cause and the option, ticking it produces the staircase
+and the declaration.
+
+**A second real defect surfaced on that grid.** `largest_steps` sized its
+blob-suppression width off the array length; on a fine Δf the alias-free
+range is 80 ns, the array huge, and the whole 35 mm structure fell inside one
+blob - one phantom step instead of the two real ones. The width is physics
+now, 1/BW of two-way time whatever the padding (`TdrProfile.bandwidth_hz`
+carries it), and the two grids now find the same two steps at the same
+positions.

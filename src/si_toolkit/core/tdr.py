@@ -78,6 +78,7 @@ __all__ = [
     "TdrProfile",
     "alias_free_range_m",
     "distance_m",
+    "harmonic_resample",
     "largest_steps",
     "spatial_resolution_m",
     "spectral_window",
@@ -144,6 +145,14 @@ class TdrProfile:
         the settings round-trips.
     gated
         Whether a time gate has been applied to this profile.
+    bandwidth_hz
+        The sweep's bandwidth, carried because the impulse blob width - and
+        so everything that reads features off the profile - is 1/BW of time,
+        a property of the sweep and not of the array holding it.
+    resampled
+        Whether the sweep was resampled onto the harmonic grid first - which
+        means the points between the measured ones were computed, and any
+        report of this profile should say so.
     """
 
     time_s: FloatArray
@@ -155,7 +164,9 @@ class TdrProfile:
     dc_fit_span_fraction: float
     window: str
     beta: float
+    bandwidth_hz: float = 0.0
     gated: bool = False
+    resampled: bool = False
 
 
 def spectral_window(kind: str, n: int, beta: float = DEFAULT_KAISER_BETA) -> FloatArray:
@@ -194,6 +205,40 @@ def spectral_window(kind: str, n: int, beta: float = DEFAULT_KAISER_BETA) -> Flo
     return np.asarray(half / peak, dtype=np.float64)
 
 
+def harmonic_resample(f_hz: FloatArray, gamma: ComplexArray) -> tuple[FloatArray, ComplexArray]:
+    """Resample a sweep onto the harmonic grid k*Δf it does not sit on.
+
+    The standard escape for real VNA sweeps, which are usually uniform but
+    start off-grid (10 MHz start, 12.4975 MHz step is the classic shape).
+    Linear interpolation of the real and imaginary parts, strictly inside
+    the measured span - nothing is extrapolated; the DC gap is the DC
+    synthesis's job and stays its job.
+
+    Deliberately not automatic: the points between the measured ones are
+    computed, so the caller opts in and the result says it happened.
+    """
+    frequency = np.asarray(f_hz, dtype=np.float64)
+    reflection = np.asarray(gamma, dtype=np.complex128)
+    if frequency.size < 8:
+        msg = f"a TDR needs a real sweep; got {frequency.size} points"
+        raise AnalysisError(msg)
+    if np.any(np.diff(frequency) <= 0):
+        msg = "resampling needs a strictly increasing sweep"
+        raise AnalysisError(msg)
+
+    step = float(np.median(np.diff(frequency)))
+    first = int(np.ceil(frequency[0] / step - _GRID_RTOL))
+    last = int(np.floor(frequency[-1] / step + _GRID_RTOL))
+    if last - first < 8:
+        msg = "resampling this sweep leaves too few points on the harmonic grid"
+        raise AnalysisError(msg)
+
+    grid = np.arange(max(first, 1), last + 1, dtype=np.float64) * step
+    real = np.interp(grid, frequency, np.real(reflection))
+    imag = np.interp(grid, frequency, np.imag(reflection))
+    return grid, np.asarray(real + 1j * imag, dtype=np.complex128)
+
+
 def _harmonic_step_hz(f_hz: FloatArray) -> float:
     """Return Δf after checking the samples sit on the harmonic grid k*Δf.
 
@@ -220,7 +265,9 @@ def _harmonic_step_hz(f_hz: FloatArray) -> float:
     if float(np.max(np.abs(indices - np.round(indices)))) > _GRID_RTOL:
         msg = (
             f"TDR needs samples on the harmonic grid k*{step / 1e6:g} MHz; this sweep "
-            f"starts at {frequency[0] / 1e6:g} MHz, which is off it"
+            f"starts at {frequency[0] / 1e6:g} MHz, which is off it. Resampling onto "
+            f"the grid is offered as an explicit option, because the points between "
+            f"the measured ones are then computed"
         )
         raise AnalysisError(msg)
     return step
@@ -264,6 +311,7 @@ def tdr_profile(
     window: str = "kaiser",
     beta: float = DEFAULT_KAISER_BETA,
     pad_factor: int = DEFAULT_PAD_FACTOR,
+    resample: bool = False,
 ) -> TdrProfile:
     """Compute the impedance profile of one reflection coefficient.
 
@@ -281,6 +329,11 @@ def tdr_profile(
         Kaiser β; ignored by the other windows but carried in the result.
     pad_factor
         Zero-padding factor; interpolates the curve, adds no information.
+    resample
+        Opt in to resampling a sweep that is off the harmonic grid - the
+        usual shape of a real VNA sweep. Off by default, because the points
+        between the measured ones are then computed; the profile records
+        that it happened.
 
     Raises
     ------
@@ -290,6 +343,13 @@ def tdr_profile(
     """
     frequency = np.asarray(f_hz, dtype=np.float64)
     reflection = np.asarray(gamma, dtype=np.complex128)
+    resampled = False
+    if resample:
+        try:
+            _harmonic_step_hz(frequency)
+        except AnalysisError:
+            frequency, reflection = harmonic_resample(frequency, reflection)
+            resampled = True
     step_hz = _harmonic_step_hz(frequency)
     dc_gamma, dc_span = _synthesise_dc(frequency, reflection)
 
@@ -331,6 +391,8 @@ def tdr_profile(
         dc_fit_span_fraction=dc_span,
         window=window,
         beta=float(beta),
+        bandwidth_hz=float(frequency[-1]),
+        resampled=resampled,
     )
 
 
@@ -390,7 +452,9 @@ def time_gate(
         dc_fit_span_fraction=profile.dc_fit_span_fraction,
         window=profile.window,
         beta=profile.beta,
+        bandwidth_hz=profile.bandwidth_hz,
         gated=True,
+        resampled=profile.resampled,
     )
 
 
@@ -440,9 +504,16 @@ def largest_steps(
         return []
 
     # One blob per discontinuity: walk extrema of |impulse| in descending
-    # order and suppress neighbours closer than the blob width.
+    # order and suppress neighbours closer than the blob width. The width is
+    # physics, not array size: the impulse main lobe spans about 1/BW of
+    # two-way time whatever the padding, and sizing it off the array length
+    # made an 80 ns alias range (a fine VNA Δf) swallow a 35 mm structure.
     magnitude = np.abs(impulse)
-    width = max(int(impulse.size * 0.005), 3)
+    dt = float(profile.time_s[1] - profile.time_s[0]) if profile.time_s.size > 1 else 0.0
+    if profile.bandwidth_hz > 0 and dt > 0:
+        width = max(round((1.0 / profile.bandwidth_hz) / dt), 3)
+    else:  # pragma: no cover - profiles are always built with a bandwidth
+        width = max(int(impulse.size * 0.005), 3)
     order = np.argsort(magnitude)[::-1]
 
     found: list[tuple[float, float]] = []
@@ -450,7 +521,7 @@ def largest_steps(
     for index in order:
         if len(found) >= count:
             break
-        if any(abs(index - other) < 4 * width for other in taken):
+        if any(abs(index - other) < 3 * width for other in taken):
             continue
         low = max(int(index) - 2 * width, 0)
         high = min(int(index) + 2 * width, impulse.size - 1)

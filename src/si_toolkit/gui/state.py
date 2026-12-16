@@ -493,6 +493,7 @@ def tdr_outcome(
     gate_start_mm: float | None = None,
     gate_stop_mm: float | None = None,
     rolloff_ps: float = 25.0,
+    resample: bool = False,
 ) -> TdrOutcome:
     """Compute the impedance profile the TDR chart shows.
 
@@ -509,6 +510,7 @@ def tdr_outcome(
             z0_ohm=float(network.reference_impedance.flat[0].real),
             window=window,
             beta=beta,
+            resample=resample,
         )
     except SIToolkitError as error:
         return TdrOutcome(error=str(error))

@@ -301,3 +301,67 @@ def test_the_dc_fit_is_reported_not_hidden() -> None:
 
     assert 0.0 < profile.dc_fit_span_fraction <= 0.1
     assert -1.0 <= profile.dc_gamma <= 1.0
+
+
+# ------------------------------------------- the real-VNA-grid escape hatch
+
+
+def off_grid_staircase() -> tuple[np.ndarray, np.ndarray]:
+    """Return the staircase swept the way a real VNA sweeps.
+
+    10 MHz start, 12.4975 MHz step - uniform, off the harmonic grid. The
+    exact shape that produced the first field refusal.
+    """
+    hz = 10e6 + np.arange(1600, dtype=np.float64) * 12.4975e6
+    network = stepped_line_network(hz, list(STAIR), eps_eff=EPS_EFF)
+    return hz, network.s[:, 0, 0]
+
+
+def test_an_off_grid_sweep_is_refused_by_default_with_the_way_out_named() -> None:
+    """The refusal stands - resampling computes points - but names the option."""
+    hz, gamma = off_grid_staircase()
+
+    with pytest.raises(AnalysisError, match="explicit option"):
+        tdr.tdr_profile(hz, gamma)
+
+
+def test_resampling_recovers_the_plateaus_on_a_real_vna_grid() -> None:
+    """Opting in, the off-grid staircase reads back as the staircase."""
+    hz, gamma = off_grid_staircase()
+
+    profile = tdr.tdr_profile(hz, gamma, resample=True)
+
+    assert profile.resampled is True
+    assert plateau(profile, 4, 8) == pytest.approx(50.0, abs=0.5)
+    assert plateau(profile, 13, 21) == pytest.approx(75.0, abs=0.5)
+
+
+def test_resampling_an_already_harmonic_sweep_changes_nothing() -> None:
+    """The option is a no-op where there is nothing to fix, and says so."""
+    allowed = profile_of("line_stepped_z.s2p", resample=True)
+    plain = profile_of("line_stepped_z.s2p")
+
+    assert allowed.resampled is False
+    assert np.array_equal(allowed.z_ohm, plain.z_ohm)
+
+
+def test_resampling_stays_inside_the_measured_span() -> None:
+    """Interpolation only: no grid point below the first measured frequency."""
+    hz, gamma = off_grid_staircase()
+
+    grid, _ = tdr.harmonic_resample(hz, gamma)
+
+    assert grid[0] >= hz[0] - 1e-3
+    assert grid[-1] <= hz[-1] + 1e-3
+    step = float(np.median(np.diff(grid)))
+    indices = grid / step
+    assert float(np.max(np.abs(indices - np.round(indices)))) < 1e-6
+
+
+def test_a_gated_profile_remembers_it_was_resampled() -> None:
+    hz, gamma = off_grid_staircase()
+    profile = tdr.tdr_profile(hz, gamma, resample=True)
+
+    gated = tdr.time_gate(profile, start_s=0.0, stop_s=50e-12)
+
+    assert gated.resampled is True

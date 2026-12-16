@@ -183,6 +183,25 @@ _TEXT: dict[str, dict[Language, str]] = {
     "tdr.gate_start": {"en": "Gate start (mm)", "pt": "Início do gate (mm)"},
     "tdr.gate_stop": {"en": "Gate stop (mm)", "pt": "Fim do gate (mm)"},
     "tdr.rolloff": {"en": "Edge roll-off (ps)", "pt": "Suavização da borda (ps)"},
+    "tdr.resample": {
+        "en": "Resample onto the harmonic grid",
+        "pt": "Reamostrar para a grade harmônica",
+    },
+    "tdr.resample_hint": {
+        "en": "Real VNA sweeps usually start off the k·Δf grid the transform "
+        "needs. Tick **Resample onto the harmonic grid** to interpolate onto it, "
+        "accepting that the points between the measured ones are then computed.",
+        "pt": "Varreduras reais de VNA normalmente começam fora da grade k·Δf que "
+        "a transformada exige. Marque **Reamostrar para a grade harmônica** para "
+        "interpolar sobre ela, aceitando que os pontos entre os medidos passam a "
+        "ser calculados.",
+    },
+    "tdr.resampled_note": {
+        "en": "Resampled onto the harmonic grid: the points between the measured "
+        "ones are computed, not measured.",
+        "pt": "Reamostrado para a grade harmônica: os pontos entre os medidos são "
+        "calculados, não medidos.",
+    },
     "tdr.raw": {"en": "raw", "pt": "bruto"},
     "tdr.gated": {"en": "gated", "pt": "gateado"},
     "tdr.caption": {
