@@ -740,7 +740,8 @@ details.help .inner a {
  * the control: cell (m, n) plots Smn and the diagonal is the reflections.
  * Kept dense - this sits above the chart and must not push it off screen. */
 .matrixwrap {
-  max-height: 260px;
+  max-height: 320px;
+  max-width: 100%;
   overflow: auto;
   display: inline-block;
   border: 1px solid var(--line);
@@ -856,4 +857,67 @@ table.smatrix input[type="checkbox"] {
   align-self: center;
   flex: 0 0 auto;
   height: auto;
+}
+
+/* The read-back line under the matrix: what is actually on the chart.
+ *
+ * The grid is quick to set and slow to read - the eye has to walk it - so the
+ * selection is written out underneath in the order an engineer says it:
+ * reflections, then paths, then mixed-mode. Clear sits on the same line
+ * because that line is the thing it clears.
+ */
+.chosen {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.chosentext {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.chosennames {
+  margin-left: 6px;
+  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.chosen .clearbtn {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+/* The mixed-mode label and its All read as one unit above the four grids. */
+.modehead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+
+/* The row heading carries its own All and stays put while the matrix scrolls
+ * sideways - at forty ports the row runs well past the right edge, and a
+ * heading that scrolls away takes the button with it. */
+.smatrix .rowhead {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--paper);
+  white-space: nowrap;
+  padding-right: 8px;
+}
+
+.smatrix .rowhead > span {
+  margin-right: 6px;
 }

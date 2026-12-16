@@ -915,3 +915,96 @@ def test_a_many_port_upload_is_offered_a_cut_with_the_reason_stated(
     toggles = page.locator(".params input[type=checkbox]")
     assert toggles.count() == 12 + 11 + 4, f"a cut, not {12 * 12 + 4 * 36}: {toggles.count()}"
     assert errors_on(page) == []
+
+
+def test_the_line_under_the_matrix_follows_what_is_ticked(page: Page) -> None:
+    """The selection is readable in words, not only as a pattern of ticks.
+
+    Walking the grid to find out what is on the chart is the work the grid
+    was supposed to save, so the names are written out underneath and the
+    line tracks every press - a cell, an All, and Clear.
+    """
+    open_sample(page, SAMPLE_A)
+    page.wait_for_timeout(800)
+
+    line = page.locator("#analyze-selected")
+    assert "S11" in line.inner_text() and "S21" in line.inner_text()
+
+    page.locator(".smatrix input[type=checkbox]").nth(3).check()
+    page.wait_for_timeout(1200)
+    assert "S22" in line.inner_text(), "a cell press reaches the line"
+    assert "(3)" in line.inner_text(), "and the count follows it"
+
+    page.locator("#analyze-clear").click()
+    page.wait_for_timeout(1200)
+    assert "Nothing selected" in line.inner_text()
+    assert errors_on(page) == []
+
+
+def test_an_all_button_turns_its_line_off_again(page: Page) -> None:
+    """All is one button, so the second press has to undo the first."""
+    open_sample(page, SAMPLE_A)
+    page.wait_for_timeout(800)
+
+    line = page.locator("#analyze-selected")
+    page.locator("#analyze-clear").click()
+    page.wait_for_timeout(1000)
+
+    first_row = page.locator(".smatrix .rowhead .allbtn").first
+    first_row.click()
+    page.wait_for_timeout(1200)
+    assert "(2)" in line.inner_text(), "row 1 of a two-port is S11 and S12"
+
+    first_row.click()
+    page.wait_for_timeout(1200)
+    assert "Nothing selected" in line.inner_text(), "the same button undoes it"
+    assert errors_on(page) == []
+
+
+def test_tdr_puts_the_matrix_away(page: Page) -> None:
+    """The TDR chart reads one parameter, chosen in its own box above it.
+
+    Leaving the matrix on screen offers a choice that the TDR view does not
+    act on, which is worse than offering none.
+    """
+    open_sample(page, SAMPLE_A)
+    page.wait_for_timeout(800)
+
+    assert page.locator("#analyze-params").is_visible()
+
+    page.get_by_text("TDR", exact=False).first.click()
+    page.wait_for_timeout(2500)
+    assert not page.locator("#analyze-params").is_visible()
+    assert page.locator("#tdr-row").is_visible()
+
+    page.get_by_text("Magnitude", exact=False).first.click()
+    page.wait_for_timeout(2000)
+    assert page.locator("#analyze-params").is_visible()
+    assert errors_on(page) == []
+
+
+def test_the_compare_picker_follows_the_language(page: Page) -> None:
+    """The Compare matrix used to stay English whatever the flag said.
+
+    It is rebuilt by its own callback, and that callback was never told the
+    language - so the buttons read All and Clear next to a Portuguese page.
+    Switching must translate the control without dropping the selection.
+    """
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+    page.get_by_text("Compare", exact=True).first.click()
+    page.wait_for_timeout(2000)
+
+    page.locator("#cmp-params .smatrix input[type=checkbox]").first.check()
+    page.wait_for_timeout(1200)
+    before = page.locator("#cmp-selected").inner_text().split(":")[-1].strip()
+
+    page.click("#lang-pt")
+    page.wait_for_timeout(3000)
+
+    picker = page.locator("#cmp-params")
+    assert "Todas" in picker.inner_text()
+    assert "Limpar" in picker.inner_text()
+    assert "Plotando" in page.locator("#cmp-selected").inner_text()
+    assert page.locator("#cmp-selected").inner_text().split(":")[-1].strip() == before
+    assert errors_on(page) == []

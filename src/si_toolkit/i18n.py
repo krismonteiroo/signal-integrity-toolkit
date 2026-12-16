@@ -168,6 +168,10 @@ _TEXT: dict[str, dict[Language, str]] = {
     "control.transmission": {"en": "Transmission", "pt": "Transmissão"},
     "control.mixed_mode": {"en": "Mixed-mode", "pt": "Mixed-mode"},
     "params.all": {"en": "All", "pt": "Todas"},
+    "params.plotting": {"en": "Plotting ({count}):", "pt": "Plotando ({count}):"},
+    "params.none": {"en": "Nothing selected.", "pt": "Nada selecionado."},
+    "params.reflection": {"en": "Reflection", "pt": "Reflexão"},
+    "params.from_port_one": {"en": "From port 1", "pt": "Da porta 1"},
     "params.clear": {"en": "Clear", "pt": "Limpar"},
     "params.matrix_hint": {
         "en": "Cell (m, n) plots Smn; the diagonal is the reflections. The buttons "

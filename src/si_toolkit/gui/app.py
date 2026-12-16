@@ -238,9 +238,10 @@ def matrix_selection(trigger: Any, names: list[str], current: list[Any]) -> list
     what is currently ticked in - the new values out, positional in the
     order Dash will write them back.
 
-    A row press *adds* its whole row rather than toggling it. The buttons
-    exist to build a selection quickly; Clear is what takes things away, and
-    it is a separate button for exactly that reason.
+    An All button *toggles* its line: a line that is entirely off turns on, a
+    line that is entirely on turns off, and a partly-filled line fills up
+    first. One button therefore both selects and deselects, which is what a
+    control called All should do.
     """
     chosen = {name for name, value in zip(names, current, strict=False) if (value or [])}
 
@@ -249,16 +250,37 @@ def matrix_selection(trigger: Any, names: list[str], current: list[Any]) -> list
 
     if kind.endswith("-clear"):
         return [[] for _ in names]
+
     if kind.endswith("-row"):
-        chosen |= {name for name in names if _row_of(name) == port}
+        line = {name for name in names if _row_of(name) == port}
     elif kind.endswith("-col"):
-        chosen |= {name for name in names if _column_of(name) == port}
+        line = {name for name in names if _column_of(name) == port}
     elif kind.endswith("-diag"):
-        chosen |= {name for name in names if _row_of(name) and _row_of(name) == _column_of(name)}
+        line = {name for name in names if _row_of(name) and _row_of(name) == _column_of(name)}
     elif kind.endswith("-mixed"):
-        chosen |= {name for name in names if _row_of(name) == 0}
+        line = {name for name in names if _row_of(name) == 0}
+    else:
+        line = set()
+
+    if line and line <= chosen:
+        chosen -= line
+    else:
+        chosen |= line
 
     return [[name] if name in chosen else [] for name in names]
+
+
+def _sort_key(name: str) -> tuple[int, int, int, str]:
+    """Order names the way an engineer reads them: reflections, then paths.
+
+    S11, S22 ... then S21, S12 ... then the mixed-mode labels. Without this
+    the line follows the order the cells happen to sit in, which is the
+    matrix order - the thing the line exists to avoid having to read.
+    """
+    m, n = _indices(name)
+    if m == 0:
+        return (2, 0, 0, name)
+    return (0 if m == n else 1, m, n, name)
 
 
 def _indices(name: str) -> tuple[int, int]:
@@ -680,10 +702,21 @@ def register(app: dash.Dash) -> None:
 
     @app.callback(
         Output("tdr-row", "style"),
+        Output("analyze-params", "style"),
+        Output("analyze-params-note", "style"),
         Input("analyze-kind", "value"),
     )
-    def _show_tdr_row(kind: Any) -> dict[str, str]:
-        return {} if kind == "tdr" else {"display": "none"}
+    def _show_tdr_row(kind: Any) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+        """Swap the matrix for the TDR settings when the TDR chart is chosen.
+
+        A TDR reads one reflection at a time and the settings row already
+        names which; leaving the matrix beside it offers a second, silently
+        contradicting way to choose the same thing.
+        """
+        hidden = {"display": "none"}
+        if kind == "tdr":
+            return {}, hidden, hidden
+        return hidden, {}, {}
 
     @app.callback(
         Output("geo-fixed", "data"),
@@ -878,6 +911,25 @@ def register(app: dash.Dash) -> None:
 
             names = [item["id"]["name"] for item in callback_context.outputs_list]
             return matrix_selection(trigger, names, list(current or []))
+
+        @app.callback(
+            Output(f"{group}-selected", "children"),
+            Input({"kind": f"{group}-param", "name": ALL}, "value"),
+            Input("language", "data"),
+        )
+        def _read_back(current: Any, language: Any) -> Any:
+            """Write the selection out in words under the matrix.
+
+            A grid of ticks is quick to *set* and slow to *read*: the eye has
+            to walk it. One line naming what is on the chart closes that gap,
+            and it is the same list the legend will carry.
+            """
+            names = [
+                item["id"]["name"]
+                for item, value in zip(callback_context.inputs_list[0], current or [], strict=False)
+                if value
+            ]
+            return views.selected_line(sorted(names, key=_sort_key), _language(language))
 
     _register_analysis(app)
     _register_comparison(app)
@@ -1955,9 +2007,10 @@ def _register_comparison(app: dash.Dash) -> None:
         Output("cmp-params", "children"),
         Input("cmp-files", "value"),
         Input("cmp-defaults", "data"),
+        Input("language", "data"),
         State("open-files", "data"),
     )
-    def _offer(chosen: Any, defaults: Any, keys: Any) -> Any:
+    def _offer(chosen: Any, defaults: Any, language: Any, keys: Any) -> Any:
         networks = registry.networks(list(keys or []))
         picked = [item for item in networks if item.label in (chosen or [])]
         if not picked:
@@ -1970,6 +2023,7 @@ def _register_comparison(app: dash.Dash) -> None:
             wanted,
             group="cmp",
             capped=state.parameters_capped(picked[0]),
+            language=_language(language),
         )
 
     @app.callback(

@@ -436,7 +436,69 @@ def test_every_parameter_is_offered_on_one_strip() -> None:
     ]
 
     assert set(names[:4]) == {"S11", "S12", "S21", "S22"}, "the matrix, row by row"
-    assert grid.className == "params"
+    assert grid.className == "paramblock"
+    strip, readback = grid.children
+    assert strip.className == "params"
+    # The line under the matrix is empty at build time and filled by callback,
+    # so what matters here is only that the callback has somewhere to write,
+    # and that Clear sits on the same line.
+    assert readback.children[0].id == "analyze-selected"
+    assert readback.children[1].id == "analyze-clear"
+
+
+def test_the_line_under_the_matrix_names_the_selection() -> None:
+    """The grid is quick to set and slow to read; the line closes that gap."""
+    line = views.selected_line(["S11", "S21", "Sdd11"], "en")
+
+    assert "S11, S21, Sdd11" in text_of(line)
+    assert "3" in text_of(line), "the count says how many traces to expect"
+
+
+def test_an_empty_selection_says_so_rather_than_showing_a_blank() -> None:
+    assert "Nothing selected" in text_of(views.selected_line([], "en"))
+    assert "Nada selecionado" in text_of(views.selected_line([], "pt"))
+
+
+def test_the_matrix_cells_carry_their_own_names() -> None:
+    """A cell read off a row and a column index is one step too many."""
+    network = load_network(LOSSY)
+    specs = state.available_parameters(network)
+
+    grid = views.parameter_matrix(network, specs, [], group="analyze", capped=False)
+
+    shown = text_of(grid)
+    for name in ("S11", "S12", "S21", "S22"):
+        assert name in shown, f"{name} is written in its own cell"
+
+
+def test_the_capped_rows_are_named_in_words() -> None:
+    """Smm and Sm1 are notation; a row heading says what is in the row."""
+    network = load_network(COUPLED)
+    specs = state.available_parameters(network)
+
+    grid = views.parameter_matrix(network, specs, [], group="analyze", capped=True)
+
+    assert "Reflection" in text_of(grid)
+    assert "From port 1" in text_of(grid)
+    assert "Smm" not in text_of(grid)
+
+
+def test_the_capped_grid_lies_down_rather_than_growing_tall() -> None:
+    """Forty ports must not become forty rows: the page would scroll past it.
+
+    Turned on its side the two offered families are the rows and the ports
+    run along the columns, so the control is two rows deep whatever the port
+    count and the overflow it needs is sideways.
+    """
+    network = load_network(COUPLED)
+    specs = state.available_parameters(network)
+
+    grid = views.parameter_matrix(network, specs, [], group="analyze", capped=True)
+    table = grid.children[0].children[0].children
+    rows = table.children[1].children
+
+    assert len(rows) == 2, "reflections and the paths from port 1, and nothing else"
+    assert len(rows[0].children) == 1 + network.n_ports, "a heading, then one cell per port"
 
 
 def test_the_summary_table_shortens_the_path() -> None:
@@ -1017,6 +1079,32 @@ def test_a_row_button_adds_rather_than_replaces() -> None:
     result = matrix_selection({"kind": "analyze-row", "port": 2}, NAMES, current)
 
     assert result == [["S11"], [], ["S21"], ["S22"], ["Sdd11"]]
+
+
+def test_a_full_row_turns_itself_off() -> None:
+    """All is one button, so pressing it twice has to undo itself."""
+    full = [[], [], ["S21"], ["S22"], []]
+
+    assert matrix_selection({"kind": "analyze-row", "port": 2}, NAMES, full) == NOTHING
+
+
+def test_a_partly_filled_row_fills_up_before_it_empties() -> None:
+    """Filling is the common intent, so a half-row fills rather than clears."""
+    half = [[], [], [], ["S22"], []]
+
+    filled = matrix_selection({"kind": "analyze-row", "port": 2}, NAMES, half)
+    assert filled == [[], [], ["S21"], ["S22"], []]
+
+    assert matrix_selection({"kind": "analyze-row", "port": 2}, NAMES, filled) == NOTHING
+
+
+def test_turning_a_row_off_leaves_the_rest_alone() -> None:
+    """Row 2 off must not take S11 with it - rows cross, selections do not."""
+    current = [["S11"], [], ["S21"], ["S22"], ["Sdd11"]]
+
+    result = matrix_selection({"kind": "analyze-row", "port": 2}, NAMES, current)
+
+    assert result == [["S11"], [], [], [], ["Sdd11"]]
 
 
 def test_clear_empties_everything() -> None:

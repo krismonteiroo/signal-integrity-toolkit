@@ -30,6 +30,7 @@ __all__ = [
     "file_row",
     "observation_list",
     "parameter_matrix",
+    "selected_line",
     "summary_table",
     "topbar",
     "topbar_labels",
@@ -158,11 +159,33 @@ def file_row(key: str, loaded: state.LoadOutcome, language: Language) -> html.Di
     )
 
 
+def _row_head(label: str, button: html.Button) -> html.Th:
+    """Return a row heading with its All beside it.
+
+    All belongs at the near end of the line it takes. At forty ports the row
+    runs off the right of the screen, so an All parked at the far end is a
+    button you have to scroll to reach - which is the work it was there to
+    save.
+    """
+    return html.Th([html.Span(label), button], className="rowhead")
+
+
+def _gap() -> html.Td:
+    """Return the cell that stands where no parameter is offered."""
+    return html.Td("—", className="void")
+
+
 def _cell(name: str, chosen: list[str], group: str, *, diagonal: bool) -> html.Td:
-    """Return one matrix cell: the toggle for one S-parameter."""
+    """Return one matrix cell: the toggle for one S-parameter.
+
+    The cell carries its own name. Reading a parameter off a row index and a
+    column index is one mental step too many - "não dá pra entender nada com
+    1 e 2 somente" - and the name is the thing being chosen, so it is the
+    thing written down.
+    """
     return html.Td(
         dcc.Checklist(
-            options=[{"label": "", "value": name}],
+            options=[{"label": f" {name}", "value": name}],
             value=[name] if name in chosen else [],
             id={"kind": f"{group}-param", "name": name},
         ),
@@ -224,35 +247,40 @@ def parameter_matrix(
         header = html.Tr(
             [
                 html.Th(),
-                html.Th("Smm", className="colhead"),
-                html.Th("Sm1", className="colhead"),
+                *[html.Th(str(n), className="colhead") for n in ports],
             ]
         )
         body = [
+            # Named in words, not as index formulas: Smm and Sm1 are notation,
+            # and a row heading should say what is in the row.
             html.Tr(
                 [
-                    html.Th(str(m), className="rowhead"),
-                    cell_or_gap(m, m, diagonal=True),
-                    # m == 1 would repeat S11, and two components may not
-                    # share an id: the diagonal already holds it.
-                    cell_or_gap(m, 1, diagonal=False)
-                    if m != 1
-                    else html.Td("\u2014", className="void"),
+                    _row_head(
+                        translate("params.reflection", language),
+                        _all_button(group, "diag", 0, all_text),
+                    ),
+                    *[cell_or_gap(m, m, diagonal=True) for m in ports],
                 ]
-            )
-            for m in ports
+            ),
+            html.Tr(
+                [
+                    _row_head(
+                        translate("params.from_port_one", language),
+                        _all_button(group, "col", 1, all_text),
+                    ),
+                    *[
+                        # m == 1 would repeat S11, and two components may not
+                        # share an id: the reflection row already holds it.
+                        cell_or_gap(m, 1, diagonal=False) if m != 1 else _gap()
+                        for m in ports
+                    ],
+                ]
+            ),
         ]
-        footer = html.Tr(
-            [
-                html.Th(),
-                html.Td(_all_button(group, "diag", 0, all_text)),
-                html.Td(_all_button(group, "col", 1, all_text)),
-            ]
-        )
+        footer = None
     else:
         header = html.Tr(
             [
-                html.Th(),
                 html.Th(),
                 *[html.Th(str(n), className="colhead") for n in ports],
             ]
@@ -260,8 +288,7 @@ def parameter_matrix(
         body = [
             html.Tr(
                 [
-                    html.Th(_all_button(group, "row", m, all_text)),
-                    html.Th(str(m), className="rowhead"),
+                    _row_head(str(m), _all_button(group, "row", m, all_text)),
                     *[cell_or_gap(m, n, diagonal=m == n) for n in ports],
                 ]
             )
@@ -269,7 +296,6 @@ def parameter_matrix(
         ]
         footer = html.Tr(
             [
-                html.Th(),
                 html.Th(),
                 *[html.Td(_all_button(group, "col", n, all_text)) for n in ports],
             ]
@@ -345,22 +371,58 @@ def parameter_matrix(
             html.Div(
                 className="mixedrow",
                 children=[
-                    html.Span(translate("control.mixed_mode", language), className="modelabel"),
+                    # The button sits with the label that names what it takes,
+                    # not adrift at the far end of four separate grids.
+                    html.Div(
+                        className="modehead",
+                        children=[
+                            html.Span(
+                                translate("control.mixed_mode", language), className="modelabel"
+                            ),
+                            _all_button(group, "mixed", 0, all_text),
+                        ],
+                    ),
                     *grids,
-                    _all_button(group, "mixed", 0, all_text),
                 ],
             )
         )
 
-    blocks.append(
-        html.Button(
-            translate("params.clear", language),
-            id=f"{group}-clear",
-            className="plain clearbtn",
-            n_clicks=0,
-        )
+    return html.Div(
+        [
+            html.Div(blocks, className="params"),
+            html.Div(
+                className="chosen",
+                children=[
+                    html.Div(id=f"{group}-selected", className="chosentext"),
+                    # Clear lives on the read-back line because that line is
+                    # what it clears; on its own row it was a button with no
+                    # subject next to it.
+                    html.Button(
+                        translate("params.clear", language),
+                        id=f"{group}-clear",
+                        className="plain clearbtn",
+                        n_clicks=0,
+                    ),
+                ],
+            ),
+        ],
+        className="paramblock",
     )
-    return html.Div(blocks, className="params")
+
+
+def selected_line(names: list[str], language: Language = DEFAULT_LANGUAGE) -> Any:
+    """Return the one line that says what is on the chart.
+
+    The matrix says what *can* be chosen; this says what *is*. Without it the
+    only way to read a selection back is to scan the grid for ticks, which is
+    the same work the grid was meant to save.
+    """
+    if not names:
+        return html.Span(translate("params.none", language), className="meta")
+    return [
+        html.Span(translate("params.plotting", language, count=len(names)), className="meta"),
+        html.Span(", ".join(names), className="chosennames"),
+    ]
 
 
 def summary_table(rows: list[tuple[str, str]], language: Language) -> html.Table:
