@@ -32,6 +32,7 @@ from si_toolkit.gui.app import (
     next_comparisons,
     next_open_files,
     saved_comparison,
+    tdr_parameters,
 )
 from si_toolkit.gui.flags import flag_src
 from si_toolkit.io.loader import load_network
@@ -499,6 +500,46 @@ def test_the_capped_grid_lies_down_rather_than_growing_tall() -> None:
 
     assert len(rows) == 2, "reflections and the paths from port 1, and nothing else"
     assert len(rows[0].children) == 1 + network.n_ports, "a heading, then one cell per port"
+
+
+def test_tdr_offers_every_reflection_the_file_has() -> None:
+    """A four-port reflects at four ports, so the TDR box offers four.
+
+    The box reads a reflection and nothing else, so it is the diagonal plus
+    the differential and common-mode reflections - never the through paths,
+    which have no impedance profile to show.
+    """
+    network = load_network(COUPLED)
+
+    labels, first = tdr_parameters(network)
+
+    assert [name for name in labels if name.startswith("S") and name[1:].isdigit()] == [
+        "S11",
+        "S22",
+        "S33",
+        "S44",
+    ]
+    assert "Sdd11" in labels and "Scc11" in labels
+    assert "Scd11" not in labels, "a mode conversion is not a reflection"
+    assert "S21" not in labels, "a through path has no impedance profile"
+    assert first == "S11"
+
+
+def test_tdr_keeps_the_chosen_port_across_a_file_change() -> None:
+    """Comparing the same port on two boards must not snap back to S11."""
+    network = load_network(COUPLED)
+
+    assert tdr_parameters(network, "S33")[1] == "S33"
+
+
+def test_tdr_drops_a_parameter_the_new_file_does_not_have() -> None:
+    """S33 means nothing on a two-port, so it cannot survive the move."""
+    two_port = load_network(LOSSY)
+
+    labels, value = tdr_parameters(two_port, "S33")
+
+    assert "S33" not in labels
+    assert value == "S11"
 
 
 def test_the_summary_table_shortens_the_path() -> None:

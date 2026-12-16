@@ -50,6 +50,7 @@ __all__ = [
     "matrix_selection",
     "next_comparisons",
     "next_open_files",
+    "tdr_parameters",
 ]
 
 _MIN_FILES_TO_COMPARE = 2
@@ -1087,6 +1088,32 @@ def _register_analysis(app: dash.Dash) -> None:
         )
 
     @app.callback(
+        Output("tdr-param", "options"),
+        Output("tdr-param", "value"),
+        Input("analyze-file", "value"),
+        State("tdr-param", "value"),
+        State("open-files", "data"),
+        prevent_initial_call=True,
+    )
+    def _retune_tdr(label: Any, current: Any, keys: Any) -> Any:
+        """Point the TDR parameter box at the file that is actually selected.
+
+        The TDR row is built once, with the page, from whichever file was
+        open first - it has to be, because a control drawn by the callback
+        that reads it loses its value on every redraw. The cost of that is
+        this callback: without it the box kept offering the first file's
+        reflections, so a forty-port opened after a two-port was still being
+        asked for S11 or S22.
+        """
+        networks = registry.networks(list(keys or []))
+        chosen = next((item for item in networks if item.label == label), None)
+        if chosen is None:
+            raise dash.exceptions.PreventUpdate
+
+        labels, value = tdr_parameters(chosen, current)
+        return [{"label": name, "value": name} for name in labels], value
+
+    @app.callback(
         Output("analyze-body", "children"),
         Output("analyze-selection", "data"),
         Input("analyze-file", "value"),
@@ -1195,6 +1222,27 @@ def _register_analysis(app: dash.Dash) -> None:
         }
 
 
+def tdr_parameters(network: NetworkFile, current: Any = None) -> tuple[list[str], Any]:
+    """Return the reflections a file offers for TDR, and which stays chosen.
+
+    TDR reads a reflection, so the box offers the diagonal - every Smm the
+    file exposes, plus the differential and common-mode reflections where
+    they exist. A forty-port offers forty of them.
+
+    ``current`` survives the move when the new file also has it: switching
+    between two boards to compare the same port should not silently drop you
+    back to S11.
+    """
+    labels = [
+        spec.label
+        for spec in state.available_parameters(network)
+        if spec.m == spec.n and spec.mode in (None, "dd", "cc")
+    ]
+    if current in labels:
+        return labels, current
+    return labels, labels[0] if labels else None
+
+
 def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
     """Return the TDR settings row, hidden until the TDR chart is chosen.
 
@@ -1203,11 +1251,7 @@ def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
     only sometimes exists fires reference errors in the browser. Hidden by
     style instead.
     """
-    reflections = [
-        spec
-        for spec in state.available_parameters(network)
-        if spec.m == spec.n and spec.mode in (None, "dd", "cc")
-    ]
+    reflections, first = tdr_parameters(network)
     return html.Div(
         id="tdr-row",
         className="toolrow",
@@ -1219,10 +1263,12 @@ def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
                     html.Label(translate("tdr.parameter", language)),
                     dcc.Dropdown(
                         id="tdr-param",
-                        options=[{"label": s.label, "value": s.label} for s in reflections],
-                        value=reflections[0].label if reflections else None,
+                        options=[{"label": name, "value": name} for name in reflections],
+                        value=first,
+                        # Wide enough for S(40,40), which is what a forty-port
+                        # names its last reflection.
+                        style={"width": "132px"},
                         clearable=False,
-                        style={"width": "110px"},
                     ),
                 ],
             ),

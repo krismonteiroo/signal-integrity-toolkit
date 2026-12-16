@@ -1008,3 +1008,55 @@ def test_the_compare_picker_follows_the_language(page: Page) -> None:
     assert "Plotando" in page.locator("#cmp-selected").inner_text()
     assert page.locator("#cmp-selected").inner_text().split(":")[-1].strip() == before
     assert errors_on(page) == []
+
+
+def test_the_tdr_parameter_box_follows_the_file(page: Page, tmp_path: Path) -> None:
+    """The TDR row is built once, with the page, from the first file open.
+
+    It has to be - a control drawn by the callback that reads it loses its
+    value on every redraw - so a callback has to retune it instead. Without
+    that callback a six-port opened after a two-port was still only offered
+    S11 and S22.
+    """
+    import numpy as np
+    import skrf
+
+    hz = np.arange(1, 41, dtype=np.float64) * 250e6
+    ports = 6
+    s = np.zeros((hz.size, ports, ports), dtype=np.complex128)
+    for k in range(ports):
+        s[:, k, k] = 0.1 * (k + 1)
+    network = skrf.Network(frequency=skrf.Frequency.from_f(hz, unit="Hz"), s=s, z0=50)
+    network.write_touchstone("sixport", dir=str(tmp_path), form="ri")
+
+    open_sample(page, SAMPLE_A)
+    page.locator("#upload input[type=file]").set_input_files(str(tmp_path / "sixport.s6p"))
+    page.wait_for_selector("#file-list >> text=sixport", timeout=60_000)
+    page.wait_for_timeout(1500)
+
+    page.locator("#analyze-file").click()
+    page.wait_for_timeout(700)
+    page.get_by_text("sixport", exact=True).last.click()
+    page.wait_for_timeout(3000)
+
+    page.get_by_text("TDR", exact=False).first.click()
+    page.wait_for_timeout(2000)
+    page.locator("#tdr-param").click()
+    page.wait_for_timeout(900)
+
+    for name in ("S33", "S44", "S55", "S66"):
+        assert page.get_by_text(name, exact=True).count(), f"{name} is a reflection of this file"
+
+    page.get_by_text("S44", exact=True).last.click()
+    page.wait_for_timeout(3000)
+    assert "S44" in page.locator("#tdr-param").inner_text()
+    assert page.locator("#analyze-body .js-plotly-plot").count() == 1, "and it draws"
+
+    # back to the two-port: S44 cannot survive, and the chart must not break
+    page.locator("#analyze-file").click()
+    page.wait_for_timeout(900)
+    page.get_by_text(SAMPLE_A, exact=True).last.click()
+    page.wait_for_timeout(3500)
+    assert "S11" in page.locator("#tdr-param").inner_text()
+    assert page.locator("#analyze-body .js-plotly-plot").count() == 1
+    assert errors_on(page) == []
