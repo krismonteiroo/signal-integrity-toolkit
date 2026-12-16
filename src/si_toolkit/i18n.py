@@ -167,6 +167,14 @@ _TEXT: dict[str, dict[Language, str]] = {
     "control.reflection": {"en": "Reflection", "pt": "Reflexão"},
     "control.transmission": {"en": "Transmission", "pt": "Transmissão"},
     "control.mixed_mode": {"en": "Mixed-mode", "pt": "Mixed-mode"},
+    "params.all": {"en": "All", "pt": "Todas"},
+    "params.clear": {"en": "Clear", "pt": "Limpar"},
+    "params.matrix_hint": {
+        "en": "Cell (m, n) plots Smn; the diagonal is the reflections. The buttons "
+        "take a whole row or column at once.",
+        "pt": "A célula (m, n) plota Smn; a diagonal são as reflexões. Os botões "
+        "pegam uma linha ou coluna inteira de uma vez.",
+    },
     "control.pick_one": {
         "en": "Tick at least one parameter on the left to plot it.",
         "pt": "Marque ao menos um parâmetro à esquerda para plotá-lo.",

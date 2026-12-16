@@ -29,7 +29,7 @@ __all__ = [
     "download_row",
     "file_row",
     "observation_list",
-    "parameter_toggles",
+    "parameter_matrix",
     "summary_table",
     "topbar",
     "topbar_labels",
@@ -158,38 +158,209 @@ def file_row(key: str, loaded: state.LoadOutcome, language: Language) -> html.Di
     )
 
 
-def parameter_toggles(
+def _cell(name: str, chosen: list[str], group: str, *, diagonal: bool) -> html.Td:
+    """Return one matrix cell: the toggle for one S-parameter."""
+    return html.Td(
+        dcc.Checklist(
+            options=[{"label": "", "value": name}],
+            value=[name] if name in chosen else [],
+            id={"kind": f"{group}-param", "name": name},
+        ),
+        className="diag" if diagonal else "",
+        title=name,
+    )
+
+
+def _all_button(group: str, kind: str, port: int, label: str) -> html.Button:
+    """Return a select-all button for one row or column of the matrix."""
+    return html.Button(
+        label,
+        id={"kind": f"{group}-{kind}", "port": port},
+        className="allbtn",
+        n_clicks=0,
+        title=f"{label} · {kind} {port}",
+    )
+
+
+def parameter_matrix(
     network: NetworkFile,
     specs: list[Any],
     chosen: list[str],
     *,
     group: str,
+    capped: bool,
+    language: Language = DEFAULT_LANGUAGE,
 ) -> html.Div:
-    """Return the parameter checkboxes as one wrapping strip.
+    """Return the S-matrix selector.
 
-    All of them on one line, wrapping when they run out of room. They were
-    split across a Reflection block and a Transmission block with separate
-    grids, which spread four boxes across the width of the panel; they are
-    all parameters of the same network and now read as one group.
+    The matrix is how an engineer already thinks about S-parameters, so the
+    control is the matrix: cell (m, n) toggles Smn and the diagonal is the
+    reflections. A button at the head of each row and foot of each column
+    takes the whole row or column at once, which is what makes a 4-port or
+    an 8-port one click rather than sixteen.
+
+    Above the port cap the full matrix is not offered - 40 ports would be
+    1600 cells - so the grid degrades to the two columns that *are* offered,
+    the reflections and the paths driven from port 1, one row per port. The
+    shape changes; the idea of a row per port does not.
     """
-    return html.Div(
-        className="params",
-        children=[
-            html.Label(
+    single = [spec for spec in specs if spec.mode is None]
+    mixed = [spec for spec in specs if spec.mode is not None]
+    # Addressed by (m, n) rather than by a formatted name: above nine ports a
+    # parameter is spelled S(10,1), not S101, and building the string here
+    # silently produced cells for names that do not exist.
+    by_index = {(spec.m, spec.n): spec.label for spec in single}
+    ports = range(1, network.n_ports + 1)
+    all_text = translate("params.all", language)
+
+    def cell_or_gap(m: int, n: int, *, diagonal: bool) -> html.Td:
+        """Return the toggle for (m, n), or a gap where it is not offered."""
+        label = by_index.get((m, n))
+        if label is None:
+            return html.Td("\u2014", className="void")
+        return _cell(label, chosen, group, diagonal=diagonal)
+
+    if capped:
+        header = html.Tr(
+            [
+                html.Th(),
+                html.Th("Smm", className="colhead"),
+                html.Th("Sm1", className="colhead"),
+            ]
+        )
+        body = [
+            html.Tr(
                 [
-                    dcc.Checklist(
-                        options=[{"label": "", "value": spec.label}],
-                        value=[spec.label] if spec.label in chosen else [],
-                        id={"kind": f"{group}-param", "name": spec.label},
-                        style={"display": "inline-block"},
-                        inputStyle={"marginRight": "0"},
-                    ),
-                    html.Span(spec.label),
+                    html.Th(str(m), className="rowhead"),
+                    cell_or_gap(m, m, diagonal=True),
+                    # m == 1 would repeat S11, and two components may not
+                    # share an id: the diagonal already holds it.
+                    cell_or_gap(m, 1, diagonal=False)
+                    if m != 1
+                    else html.Td("\u2014", className="void"),
+                ]
+            )
+            for m in ports
+        ]
+        footer = html.Tr(
+            [
+                html.Th(),
+                html.Td(_all_button(group, "diag", 0, all_text)),
+                html.Td(_all_button(group, "col", 1, all_text)),
+            ]
+        )
+    else:
+        header = html.Tr(
+            [
+                html.Th(),
+                html.Th(),
+                *[html.Th(str(n), className="colhead") for n in ports],
+            ]
+        )
+        body = [
+            html.Tr(
+                [
+                    html.Th(_all_button(group, "row", m, all_text)),
+                    html.Th(str(m), className="rowhead"),
+                    *[cell_or_gap(m, n, diagonal=m == n) for n in ports],
+                ]
+            )
+            for m in ports
+        ]
+        footer = html.Tr(
+            [
+                html.Th(),
+                html.Th(),
+                *[html.Td(_all_button(group, "col", n, all_text)) for n in ports],
+            ]
+        )
+
+    blocks: list[Any] = [
+        html.Div(
+            className="matrixwrap",
+            children=html.Table(
+                className="smatrix",
+                children=[html.Thead(header), html.Tbody(body), html.Tfoot(footer)],
+            ),
+        )
+    ]
+
+    if mixed:
+        # Mixed-mode is four matrices, not sixteen pills: one small grid per
+        # mode, pair against pair. A four-port differential pair is then four
+        # 2x2 grids on one line instead of two rows of chips, which is both
+        # less space and closer to how the conversion is written down.
+        modes = [mode for mode in ("dd", "cc", "cd", "dc") if any(s.mode == mode for s in mixed)]
+        pair_count = max((spec.m for spec in mixed), default=1)
+        pairs = range(1, pair_count + 1)
+        grids: list[Any] = []
+        for mode in modes:
+            # By index, like the single-ended grid, so a pair number above
+            # nine cannot produce a name that does not exist.
+            available = {(spec.m, spec.n): spec.label for spec in mixed if spec.mode == mode}
+            grids.append(
+                html.Div(
+                    className="modegrid",
+                    children=[
+                        html.Div(f"S{mode}", className="modename"),
+                        html.Table(
+                            className="smatrix",
+                            children=[
+                                html.Thead(
+                                    html.Tr(
+                                        [
+                                            html.Th(),
+                                            *[html.Th(str(n), className="colhead") for n in pairs],
+                                        ]
+                                    )
+                                ),
+                                html.Tbody(
+                                    [
+                                        html.Tr(
+                                            [
+                                                html.Th(str(m), className="rowhead"),
+                                                *[
+                                                    _cell(
+                                                        available[(m, n)],
+                                                        chosen,
+                                                        group,
+                                                        diagonal=m == n,
+                                                    )
+                                                    if (m, n) in available
+                                                    else html.Td("—", className="void")
+                                                    for n in pairs
+                                                ],
+                                            ]
+                                        )
+                                        for m in pairs
+                                    ]
+                                ),
+                            ],
+                        ),
+                    ],
+                )
+            )
+
+        blocks.append(
+            html.Div(
+                className="mixedrow",
+                children=[
+                    html.Span(translate("control.mixed_mode", language), className="modelabel"),
+                    *grids,
+                    _all_button(group, "mixed", 0, all_text),
                 ],
             )
-            for spec in specs
-        ],
+        )
+
+    blocks.append(
+        html.Button(
+            translate("params.clear", language),
+            id=f"{group}-clear",
+            className="plain clearbtn",
+            n_clicks=0,
+        )
     )
+    return html.Div(blocks, className="params")
 
 
 def summary_table(rows: list[tuple[str, str]], language: Language) -> html.Table:

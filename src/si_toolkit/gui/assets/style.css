@@ -733,3 +733,127 @@ details.help .inner a {
   font-size: 11.5px;
   white-space: nowrap;
 }
+
+/* ---------------------------------------------------- the S-matrix picker */
+
+/* The matrix is how an engineer already thinks about S-parameters, so it is
+ * the control: cell (m, n) plots Smn and the diagonal is the reflections.
+ * Kept dense - this sits above the chart and must not push it off screen. */
+.matrixwrap {
+  max-height: 260px;
+  overflow: auto;
+  display: inline-block;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  padding: 2px 4px;
+}
+
+table.smatrix {
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+table.smatrix th,
+table.smatrix td {
+  padding: 0 2px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+table.smatrix .colhead,
+table.smatrix .rowhead {
+  color: var(--ink-faint);
+  font-weight: 600;
+  font-size: 10.5px;
+  padding: 1px 3px;
+}
+
+/* Sticky heads so the labels survive scrolling on a large network. */
+table.smatrix thead th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  z-index: 2;
+}
+
+table.smatrix .diag {
+  background: var(--accent-soft);
+}
+
+table.smatrix .void {
+  color: var(--line);
+}
+
+table.smatrix input[type="checkbox"] {
+  margin: 1px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.allbtn {
+  font: inherit;
+  font-size: 9.5px;
+  letter-spacing: 0.02em;
+  color: var(--ink-faint);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 3px;
+  cursor: pointer;
+  line-height: 14px;
+}
+
+.allbtn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* The whole picker on one line: matrix, the four mode grids, Clear. */
+.params {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mixedrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* One small grid per mixed mode, pair against pair. */
+.modegrid {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  padding: 1px 4px 2px;
+  text-align: center;
+}
+
+.modename {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+}
+
+.modelabel {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+/* Sized to itself, not stretched to the height of the grids beside it. */
+.clearbtn {
+  font-size: 11.5px;
+  padding: 3px 10px;
+  align-self: center;
+  flex: 0 0 auto;
+  height: auto;
+}

@@ -121,6 +121,29 @@ def open_sample(page: Page, name: str) -> None:
 PERSISTENT = ("height", "width", "samples", "upload", "file-list", "refresh", "language")
 
 
+def toggle(page: Page, name: str) -> None:
+    """Tick the matrix cell for one parameter.
+
+    Cells carry their parameter as a title, which is how a cell is addressed
+    now that the picker is a grid rather than a strip of named pills.
+    """
+    page.locator(
+        f'td[title="{name}"] input, label:has(> span:text-is("{name}")) input'
+    ).first.check()
+
+
+def ticked_names(page: Page) -> set[str]:
+    """Return the parameters currently ticked anywhere in the picker."""
+    found = set()
+    cells = page.locator("td[title]")
+    for index in range(cells.count()):
+        cell = cells.nth(index)
+        box = cell.locator("input")
+        if box.count() and box.first.is_checked():
+            found.add(str(cell.get_attribute("title")))
+    return found
+
+
 def errors_on(page: Any) -> list[str]:
     """Return the JavaScript errors worth failing a test over."""
     return [text for text in dict.fromkeys(page.console_errors) if "nonexistent object" not in text]
@@ -257,16 +280,23 @@ def test_the_band_slider_starts_on_the_file_s_own_sweep(page: Page) -> None:
     assert "20 GHz" in sweep
 
 
-def test_the_parameters_are_offered_on_one_line(page: Page) -> None:
-    """They were split across two captioned blocks and read as four groups."""
+def test_the_parameters_are_an_s_matrix(page: Page) -> None:
+    """The picker is the matrix: cell (m, n) is Smn, the diagonal reflections.
+
+    A flat list of every parameter does not scale - a 40-port would be 3200
+    checkboxes - and even a 2-port read as an undifferentiated row of chips.
+    """
     open_sample(page, SAMPLE_A)
-    page.wait_for_selector(".params", timeout=30_000)
+    page.wait_for_selector("table.smatrix", timeout=30_000)
 
-    boxes = page.locator(".params > label")
-    assert boxes.count() >= 4
-
-    tops = {round(boxes.nth(index).bounding_box()["y"]) for index in range(4)}  # type: ignore[index]
-    assert len(tops) == 1, "S11 S22 S21 S12 should share one row"
+    assert page.locator('td[title="S11"]').count() == 1
+    assert page.locator('td[title="S21"]').count() == 1
+    assert page.locator('td[title="S11"]').first.get_attribute("class") == "diag", (
+        "the diagonal is marked as the reflections"
+    )
+    # Everything - matrix, mixed-mode grids, Clear - on one line.
+    box = page.locator(".params").first.bounding_box()
+    assert box is not None and box["height"] < 200, f"picker is {box['height']}px tall"
 
 
 def test_ticking_a_parameter_redraws_the_chart(page: Page) -> None:
@@ -274,7 +304,7 @@ def test_ticking_a_parameter_redraws_the_chart(page: Page) -> None:
     page.wait_for_selector(".js-plotly-plot", timeout=30_000)
     before = page.locator(".js-plotly-plot .traces, .js-plotly-plot .scatterlayer .trace").count()
 
-    page.locator(".params label", has_text="S12").locator("input").check()
+    toggle(page, "S12")
     page.wait_for_timeout(2000)
 
     after = page.locator(".js-plotly-plot .scatterlayer .trace").count()
@@ -486,7 +516,7 @@ def test_a_comparison_keeps_its_settings_when_you_leave_and_return(page: Page) -
     page.wait_for_selector(".cmpstrip", timeout=30_000)
 
     # Give the first comparison a parameter it does not have by default.
-    page.locator(".params > label", has_text="S12").locator("input").check()
+    toggle(page, "S12")
     page.wait_for_timeout(2000)
     assert page.locator(".params input:checked").count() == 2
 
@@ -497,25 +527,17 @@ def test_a_comparison_keeps_its_settings_when_you_leave_and_return(page: Page) -
     assert page.locator(".params input:checked").count() == 1, "the new tab copied the old one"
 
     # Change it, then go back: each must be as it was left.
-    page.locator(".params > label", has_text="S11").locator("input").check()
+    toggle(page, "S11")
     page.wait_for_timeout(2000)
 
     page.locator(".cmptab", has_text="1").first.locator(".label").click()
     page.wait_for_timeout(2500)
-    first = {
-        box.inner_text().strip()
-        for box in page.locator(".params > label").all()
-        if box.locator("input").is_checked()
-    }
+    first = ticked_names(page)
     assert first == {"S21", "S12"}, f"comparison 1 came back as {first}"
 
     page.locator(".cmptab", has_text="2").first.locator(".label").click()
     page.wait_for_timeout(2500)
-    second = {
-        box.inner_text().strip()
-        for box in page.locator(".params > label").all()
-        if box.locator("input").is_checked()
-    }
+    second = ticked_names(page)
     assert second == {"S21", "S11"}, f"comparison 2 came back as {second}"
 
 
@@ -820,7 +842,7 @@ def test_the_compare_tab_overlays_tdr_profiles(page: Page) -> None:
     page.wait_for_timeout(2500)
     assert "tick a reflection" in page.locator("#cmp-body").inner_text().lower()
 
-    page.locator(".params > label", has_text="S11").locator("input").check()
+    toggle(page, "S11")
     page.wait_for_selector("#cmp-body .js-plotly-plot", timeout=30_000)
     page.wait_for_timeout(1500)
 
@@ -839,7 +861,7 @@ def test_the_compare_tdr_mode_survives_a_tab_switch(page: Page) -> None:
     page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
     page.wait_for_selector(".cmpstrip", timeout=30_000)
 
-    page.locator(".params > label", has_text="S11").locator("input").check()
+    toggle(page, "S11")
     page.wait_for_timeout(1500)
     page.locator("#cmp-mode").get_by_text("TDR (Z)").click()
     page.wait_for_timeout(2500)

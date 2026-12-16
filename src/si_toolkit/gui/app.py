@@ -44,7 +44,13 @@ from si_toolkit.viz import interactive
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
     from si_toolkit.core.models import NetworkFile
 
-__all__ = ["build_app", "layout", "next_comparisons", "next_open_files"]
+__all__ = [
+    "build_app",
+    "layout",
+    "matrix_selection",
+    "next_comparisons",
+    "next_open_files",
+]
 
 _MIN_FILES_TO_COMPARE = 2
 
@@ -223,6 +229,65 @@ def saved_comparison(
         "tdr_resample": bool(tdr_resample),
     }
     return settings
+
+
+def matrix_selection(trigger: Any, names: list[str], current: list[Any]) -> list[list[str]]:
+    """Return every cell's value after one row, column or clear press.
+
+    Pure: the button that fired, the parameter each output stands for, and
+    what is currently ticked in - the new values out, positional in the
+    order Dash will write them back.
+
+    A row press *adds* its whole row rather than toggling it. The buttons
+    exist to build a selection quickly; Clear is what takes things away, and
+    it is a separate button for exactly that reason.
+    """
+    chosen = {name for name, value in zip(names, current, strict=False) if (value or [])}
+
+    kind = str(trigger.get("kind", "")) if isinstance(trigger, dict) else str(trigger)
+    port = int(trigger.get("port", 0) or 0) if isinstance(trigger, dict) else 0
+
+    if kind.endswith("-clear"):
+        return [[] for _ in names]
+    if kind.endswith("-row"):
+        chosen |= {name for name in names if _row_of(name) == port}
+    elif kind.endswith("-col"):
+        chosen |= {name for name in names if _column_of(name) == port}
+    elif kind.endswith("-diag"):
+        chosen |= {name for name in names if _row_of(name) and _row_of(name) == _column_of(name)}
+    elif kind.endswith("-mixed"):
+        chosen |= {name for name in names if _row_of(name) == 0}
+
+    return [[name] if name in chosen else [] for name in names]
+
+
+def _indices(name: str) -> tuple[int, int]:
+    """Return the (m, n) a single-ended parameter name carries, or (0, 0).
+
+    ``S21`` is unambiguous; ``S1012`` would not be, which is why
+    :class:`~si_toolkit.parsing.ParameterSpec` spells it ``S(10,12)`` above
+    nine ports. Both forms are read here, and a mixed-mode name returns
+    zeros so callers can tell it apart without a second test.
+    """
+    body = name[1:]
+    if body.startswith("(") and body.endswith(")") and "," in body:
+        left, _, right = body[1:-1].partition(",")
+        if left.isdigit() and right.isdigit():
+            return int(left), int(right)
+        return 0, 0
+    if body.isdigit() and len(body) == 2:
+        return int(body[0]), int(body[1])
+    return 0, 0
+
+
+def _row_of(name: str) -> int:
+    """Return the output port of a parameter name, or 0 for mixed-mode."""
+    return _indices(name)[0]
+
+
+def _column_of(name: str) -> int:
+    """Return the input port of a parameter name, or 0 for mixed-mode."""
+    return _indices(name)[1]
 
 
 def layout() -> html.Div:
@@ -780,6 +845,40 @@ def register(app: dash.Dash) -> None:
         }
         return [dash.no_update if name == edited else by_name[name] for name in order]
 
+    for group in ("analyze", "cmp"):
+
+        @app.callback(
+            Output({"kind": f"{group}-param", "name": ALL}, "value"),
+            Input({"kind": f"{group}-row", "port": ALL}, "n_clicks"),
+            Input({"kind": f"{group}-col", "port": ALL}, "n_clicks"),
+            Input({"kind": f"{group}-diag", "port": ALL}, "n_clicks"),
+            Input({"kind": f"{group}-mixed", "port": ALL}, "n_clicks"),
+            Input(f"{group}-clear", "n_clicks"),
+            State({"kind": f"{group}-param", "name": ALL}, "value"),
+            prevent_initial_call=True,
+        )
+        def _take_a_line(
+            _rows: Any,
+            _cols: Any,
+            _diag: Any,
+            _mixed: Any,
+            _clear: Any,
+            current: Any,
+            group: str = group,
+        ) -> Any:
+            """Take a whole row, column or group of the matrix at once."""
+            if not _clicks_behind():
+                raise dash.exceptions.PreventUpdate
+
+            trigger = callback_context.triggered_id
+            if trigger == f"{group}-clear":
+                trigger = {"kind": f"{group}-clear", "port": 0}
+            if not isinstance(trigger, dict):
+                raise dash.exceptions.PreventUpdate
+
+            names = [item["id"]["name"] for item in callback_context.outputs_list]
+            return matrix_selection(trigger, names, list(current or []))
+
     _register_analysis(app)
     _register_comparison(app)
 
@@ -866,16 +965,26 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                 ],
             ),
             html.Div(
-                views.parameter_toggles(
-                    first, state.available_parameters(first), ["S11", "S21"], group="analyze"
+                views.parameter_matrix(
+                    first,
+                    state.available_parameters(first),
+                    ["S11", "S21"],
+                    group="analyze",
+                    capped=state.parameters_capped(first),
+                    language=language,
                 ),
                 id="analyze-params",
                 className="field",
             ),
-            *(
+            # Built here *and* refreshed by the callback that rebuilds the
+            # matrix: the callback alone left it empty on the first render,
+            # and the page alone left it describing the file the page was
+            # built with rather than the one on screen.
+            html.Div(
                 [views.message(translate("control.params_capped", language, ports=first.n_ports))]
                 if state.parameters_capped(first)
-                else []
+                else [],
+                id="analyze-params-note",
             ),
             _geometry_card(first, language),
             _tdr_settings(first, language),
@@ -892,12 +1001,13 @@ def _register_analysis(app: dash.Dash) -> None:
         Output("analyze-band", "max"),
         Output("analyze-band", "value"),
         Output("analyze-params", "children"),
+        Output("analyze-params-note", "children"),
         Input("analyze-file", "value"),
         State("language", "data"),
         State("open-files", "data"),
         prevent_initial_call=True,
     )
-    def _retune(label: Any, _language_unused: Any, keys: Any) -> Any:
+    def _retune(label: Any, language: Any, keys: Any) -> Any:
         networks = registry.networks(list(keys or []))
         chosen = next((item for item in networks if item.label == label), None)
         if chosen is None:
@@ -906,11 +1016,22 @@ def _register_analysis(app: dash.Dash) -> None:
         low = round(chosen.frequency.start_hz / 1e9, 4)
         high = round(chosen.frequency.stop_hz / 1e9, 4)
         specs = state.available_parameters(chosen)
+        code = _language(language)
         return (
             low,
             high,
             [low, high],
-            views.parameter_toggles(chosen, specs, ["S11", "S21"], group="analyze"),
+            views.parameter_matrix(
+                chosen,
+                specs,
+                ["S11", "S21"],
+                group="analyze",
+                capped=state.parameters_capped(chosen),
+                language=code,
+            ),
+            [views.message(translate("control.params_capped", code, ports=chosen.n_ports))]
+            if state.parameters_capped(chosen)
+            else [],
         )
 
     @app.callback(
@@ -1752,27 +1873,16 @@ def _compare_page(
                 ],
             ),
             html.Div(
-                views.parameter_toggles(
+                views.parameter_matrix(
                     networks[labels.index(files[0])],
                     state.available_parameters(networks[labels.index(files[0])]),
                     params,
                     group="cmp",
+                    capped=state.parameters_capped(networks[labels.index(files[0])]),
+                    language=language,
                 ),
                 id="cmp-params",
                 className="field",
-            ),
-            *(
-                [
-                    views.message(
-                        translate(
-                            "control.params_capped",
-                            language,
-                            ports=networks[labels.index(files[0])].n_ports,
-                        )
-                    )
-                ]
-                if state.parameters_capped(networks[labels.index(files[0])])
-                else []
             ),
             dcc.Store(id="cmp-defaults", data={"params": params}),
             html.Div(id="cmp-body"),
@@ -1854,7 +1964,13 @@ def _register_comparison(app: dash.Dash) -> None:
             raise dash.exceptions.PreventUpdate
         specs = state.available_parameters(picked[0])
         wanted = (defaults or {}).get("params", ["S21"])
-        return views.parameter_toggles(picked[0], specs, wanted, group="cmp")
+        return views.parameter_matrix(
+            picked[0],
+            specs,
+            wanted,
+            group="cmp",
+            capped=state.parameters_capped(picked[0]),
+        )
 
     @app.callback(
         Output("cmp-body", "children"),

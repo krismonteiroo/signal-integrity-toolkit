@@ -934,3 +934,44 @@ computing, the two thresholds pinned equal, and a browser journey uploading a
 **Known and deliberate**: a large file is still read whole into memory, and
 the report ZIP on a 40-port takes ~5 s because it renders figures. Both are
 honest costs of a local tool; neither is hidden.
+
+---
+
+## 2026-12-16 (picker) — the parameter list becomes an S-matrix
+
+**Status.** 1512 tests pass, ruff and `mypy --strict` clean. Nothing pushed.
+
+Kris: "tem uma quantidade gigantesca de parâmetros S clicáveis que tornou o
+uso muito difícil". Measured before proposing: 83 pills over 9 rows and 261 px
+on a 40-port, 32 pills on a 4-port, pushing the chart to y=648 on a 1000 px
+viewport. He chose the S-matrix with per-row and per-column **All** buttons
+("Todas" in Portuguese).
+
+**The picker is now the matrix.** Cell (m, n) toggles Smn, the diagonal is
+tinted as the reflections, a button at the head of each row and the foot of
+each column takes the whole line at once, and Clear is the one control that
+takes things away - the All buttons add rather than toggle, so a selection is
+built up and emptied deliberately. Mixed-mode is four small grids (Sdd, Scc,
+Scd, Sdc), pair against pair, rather than sixteen chips. Everything - matrix,
+mode grids, All, Clear - sits on one line: 131 px on a 4-port, chart back up
+to y=540. Above the port cap the grid degrades to a row per port with the two
+columns that *are* offered, and scrolls inside a bounded box.
+
+The decision is `matrix_selection()`, pure and module-level: trigger, the
+parameter each output stands for, and what is ticked in; the new values out.
+
+**Three real defects found while building it, two of them pre-existing.**
+
+1. **The capped grid repeated S11** - diagonal and column 1 are the same
+   parameter at m = 1 - which is a duplicate Dash component id.
+2. **Names above nine ports were built by formatting.** `ParameterSpec`
+   spells the tenth port `S(10,1)`, not `S101`, so most of a 40-port's cells
+   silently became gaps: 22 rendered where 83 were offered. The grid is
+   addressed by `(m, n)` through the specs now, never by a constructed
+   string, and a parametrised test walks 2/4/8/12/40 ports asserting every
+   offered parameter appears exactly once.
+3. **The port-cap note never appeared.** It was built from the *first* loaded
+   file when the page was assembled, so it neither showed on first render
+   (the callback that fills it has `prevent_initial_call`) nor followed the
+   file picker. Seeded at build *and* refreshed by the callback that rebuilds
+   the matrix.

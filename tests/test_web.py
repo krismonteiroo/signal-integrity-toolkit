@@ -18,6 +18,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 pytest.importorskip("dash", reason="needs the optional [gui] extra")
@@ -27,6 +28,7 @@ from si_toolkit.gui.app import (
     CHART_KINDS,
     build_app,
     layout,
+    matrix_selection,
     next_comparisons,
     next_open_files,
     saved_comparison,
@@ -426,11 +428,15 @@ def test_every_parameter_is_offered_on_one_strip() -> None:
     network = load_network(LOSSY)
     specs = state.available_parameters(network)
 
-    strip = views.parameter_toggles(network, specs, ["S21"], group="analyze")
-    names = [marker["name"] for marker in ids_in(strip) if isinstance(marker, dict)]
+    grid = views.parameter_matrix(network, specs, ["S21"], group="analyze", capped=False)
+    names = [
+        marker["name"]
+        for marker in ids_in(grid)
+        if isinstance(marker, dict) and marker.get("kind") == "analyze-param"
+    ]
 
-    assert names[:4] == ["S11", "S22", "S21", "S12"]
-    assert strip.className == "params"
+    assert set(names[:4]) == {"S11", "S12", "S21", "S22"}, "the matrix, row by row"
+    assert grid.className == "params"
 
 
 def test_the_summary_table_shortens_the_path() -> None:
@@ -872,3 +878,159 @@ def test_an_unknown_pin_falls_back_to_the_measured_delay() -> None:
 def test_a_path_without_usable_delay_offers_no_geometry() -> None:
     """A one-port has no transmission to have a delay."""
     assert state.path_delay_s(load_network(DATA_DIR / "termination_60ohm.s1p")) is None
+
+
+# ------------------------------------------------- the S-matrix picker
+
+
+def matrix_names(grid: object, group: str = "analyze") -> list[str]:
+    """Return the parameters the grid rendered a cell for."""
+    return [
+        marker["name"]
+        for marker in ids_in(grid)
+        if isinstance(marker, dict) and marker.get("kind") == f"{group}-param"
+    ]
+
+
+@pytest.mark.parametrize("ports", [2, 4, 8, 12, 40])
+def test_the_matrix_renders_every_offered_parameter_exactly_once(ports: int) -> None:
+    """A dropped cell hides a parameter; a repeated one is a duplicate id.
+
+    Both happened: the capped grid repeated S11 in its two columns, and above
+    nine ports it built names like S101 for a parameter spelled S(10,1), so
+    most of a 40-port's cells silently became gaps.
+    """
+    network = many_ports(ports)
+    specs = state.available_parameters(network)
+
+    grid = views.parameter_matrix(
+        network,
+        specs,
+        ["S11"],
+        group="analyze",
+        capped=state.parameters_capped(network),
+    )
+    names = matrix_names(grid)
+
+    assert len(names) == len(set(names)), "a repeated cell is a duplicate component id"
+    assert set(names) == {spec.label for spec in specs}
+
+
+def test_the_diagonal_is_marked_as_the_reflections() -> None:
+    network = many_ports(4)
+    grid = views.parameter_matrix(
+        network, state.available_parameters(network), [], group="analyze", capped=False
+    )
+
+    diagonal = [
+        cell
+        for cell in _cells(grid)
+        if getattr(cell, "className", "") == "diag"
+        and str(getattr(cell, "title", ""))[1:2].isdigit()
+    ]
+
+    assert {str(cell.title) for cell in diagonal} == {"S11", "S22", "S33", "S44"}
+
+
+def test_the_capped_matrix_offers_two_columns_per_port() -> None:
+    """40 ports is a row per port, not a 1600-cell grid."""
+    network = many_ports(40)
+    grid = views.parameter_matrix(
+        network,
+        state.available_parameters(network),
+        [],
+        group="analyze",
+        capped=True,
+    )
+    names = matrix_names(grid)
+
+    assert "S(40,40)" in names and "S(40,1)" in names
+    assert "S(40,2)" not in names
+
+
+def _cells(node: object, found: list[Any] | None = None) -> list[Any]:
+    """Return every table cell in a component tree."""
+    found = [] if found is None else found
+    if isinstance(node, (list, tuple)):
+        for item in node:
+            _cells(item, found)
+        return found
+    if type(node).__name__ == "Td":
+        found.append(node)
+    children = getattr(node, "children", None)
+    if children is not None:
+        _cells(children, found)
+    return found
+
+
+def many_ports(n_ports: int) -> Any:
+    """Build a tiny network with the given port count."""
+    import skrf
+
+    from si_toolkit.core.models import NetworkFile
+
+    hz = np.arange(1, 11, dtype=np.float64) * 1e9
+    s = np.zeros((hz.size, n_ports, n_ports), dtype=np.complex128)
+    for k in range(n_ports):
+        s[:, k, k] = 0.1
+    for k in range(n_ports - 1):
+        s[:, k, k + 1] = s[:, k + 1, k] = 0.5
+    raw = skrf.Network(frequency=skrf.Frequency.from_f(hz, unit="Hz"), s=s, z0=50)
+    return NetworkFile(raw, Path(f"p{n_ports}.s{n_ports}p"), label=f"p{n_ports}")
+
+
+# -------------------------------------------- taking a row, column or group
+
+
+NAMES = ["S11", "S12", "S21", "S22", "Sdd11"]
+NOTHING: list[list[str]] = [[], [], [], [], []]
+
+
+def test_a_row_button_takes_its_whole_row() -> None:
+    result = matrix_selection({"kind": "analyze-row", "port": 2}, NAMES, NOTHING)
+
+    assert result == [[], [], ["S21"], ["S22"], []]
+
+
+def test_a_column_button_takes_its_whole_column() -> None:
+    result = matrix_selection({"kind": "analyze-col", "port": 1}, NAMES, NOTHING)
+
+    assert result == [["S11"], [], ["S21"], [], []]
+
+
+def test_the_diagonal_button_takes_the_reflections() -> None:
+    result = matrix_selection({"kind": "analyze-diag", "port": 0}, NAMES, NOTHING)
+
+    assert result == [["S11"], [], [], ["S22"], []]
+
+
+def test_the_mixed_button_takes_only_the_mixed_modes() -> None:
+    result = matrix_selection({"kind": "analyze-mixed", "port": 0}, NAMES, NOTHING)
+
+    assert result == [[], [], [], [], ["Sdd11"]]
+
+
+def test_a_row_button_adds_rather_than_replaces() -> None:
+    """The buttons build a selection; Clear is what takes things away."""
+    current = [["S11"], [], [], [], ["Sdd11"]]
+
+    result = matrix_selection({"kind": "analyze-row", "port": 2}, NAMES, current)
+
+    assert result == [["S11"], [], ["S21"], ["S22"], ["Sdd11"]]
+
+
+def test_clear_empties_everything() -> None:
+    current = [["S11"], ["S12"], ["S21"], ["S22"], ["Sdd11"]]
+
+    assert matrix_selection({"kind": "analyze-clear", "port": 0}, NAMES, current) == NOTHING
+
+
+def test_the_buttons_read_names_above_nine_ports() -> None:
+    """S(10,1) is a parameter; S101 is an ambiguity the page does not create."""
+    names = ["S(10,10)", "S(10,1)", "S(11,1)", "S11"]
+
+    row = matrix_selection({"kind": "analyze-row", "port": 10}, names, [[], [], [], []])
+    column = matrix_selection({"kind": "analyze-col", "port": 1}, names, [[], [], [], []])
+
+    assert row == [["S(10,10)"], ["S(10,1)"], [], []]
+    assert column == [[], ["S(10,1)"], ["S(11,1)"], ["S11"]]
