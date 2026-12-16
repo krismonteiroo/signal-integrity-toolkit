@@ -198,7 +198,15 @@ def next_comparisons(
 
 
 def saved_comparison(
-    config: Any, set_id: str, *, files: Any, params: Any, interpolate: Any
+    config: Any,
+    set_id: str,
+    *,
+    files: Any,
+    params: Any,
+    interpolate: Any,
+    mode: Any = "frequency",
+    tdr_window: Any = "kaiser",
+    tdr_resample: Any = None,
 ) -> dict[str, Any]:
     """Return the configuration with one comparison's settings recorded.
 
@@ -210,6 +218,9 @@ def saved_comparison(
         "files": list(files or []),
         "params": [name for group in (params or []) for name in (group or [])],
         "interpolate": bool(interpolate),
+        "mode": str(mode or "frequency"),
+        "tdr_window": str(tdr_window or "kaiser"),
+        "tdr_resample": bool(tdr_resample),
     }
     return settings
 
@@ -1458,6 +1469,104 @@ def _tdr_chart(
     return children
 
 
+def _compare_tdr(
+    networks: list[NetworkFile],
+    specs: list[Any],
+    language: Language,
+    *,
+    height: int,
+    window: str,
+    resample: bool,
+    eps: float,
+) -> Any:
+    """Overlay the impedance profiles of the compared files.
+
+    One reflection parameter, every file: the comparison TDR answers "do
+    these boards have the same structure in the same places", which is a
+    question about files, not about parameters. The gate stays on Analyze -
+    gating is per-structure surgery, and a gate that fits one file misleads
+    on the next.
+    """
+    from si_toolkit.core import tdr as tdr_core
+
+    spec = next((s for s in specs if s.m == s.n and s.mode in (None, "dd", "cc")), None)
+    if spec is None:
+        return views.message(translate("compare.pick_reflection", language), "warn")
+
+    profiles: list[tuple[str, Any]] = []
+    notes: list[Any] = []
+    problems: list[Any] = []
+    farthest_mm = 10.0
+    hinted = False
+
+    for network in networks:
+        outcome = state.tdr_outcome(network, spec, eps_eff=eps, window=window, resample=resample)
+        if outcome.raw is None:
+            problems.append(views.message(f"{network.label}: {outcome.error}", "error"))
+            if "harmonic grid" in str(outcome.error) and not hinted:
+                problems.append(views.message(translate("tdr.resample_hint", language), "note"))
+                hinted = True
+            continue
+
+        raw = outcome.raw
+        profiles.append((network.label, raw))
+        found = tdr_core.largest_steps(raw)
+        if found:
+            farthest_mm = max(
+                farthest_mm,
+                1e3 * tdr_core.distance_m(np.array([found[-1][0]]), eps)[0],
+            )
+        frequency = network.frequency
+        notes.append(
+            html.Div(
+                translate(
+                    "compare.tdr_file_line",
+                    language,
+                    label=network.label,
+                    dc=f"{raw.dc_gamma:+.3f}",
+                    res=f"{1e3 * tdr_core.spatial_resolution_m(frequency.stop_hz, eps):.2f}",
+                    rng=(
+                        f"{tdr_core.alias_free_range_m(frequency.hz[1] - frequency.hz[0], eps):.2f}"
+                    ),
+                    resampled=(
+                        translate("compare.tdr_resampled_mark", language) if raw.resampled else ""
+                    ),
+                ),
+                className="hint",
+            )
+        )
+
+    if not profiles:
+        return problems or views.message(translate("compare.pick_reflection", language), "warn")
+
+    figure = interactive.tdr_figure(
+        profiles, eps_eff=eps, height=height, x_max_mm=max(1.6 * farthest_mm, 10.0)
+    )
+    beta_text = f" (β {profiles[0][1].beta:g})" if window == "kaiser" else ""
+
+    return [
+        *problems,
+        html.Div(
+            className="card chartcard",
+            children=[
+                dcc.Graph(figure=figure, config={"displaylogo": False}),
+                html.Div(
+                    translate(
+                        "compare.tdr_window_line",
+                        language,
+                        window=window,
+                        beta=beta_text,
+                        eps=f"{eps:g}",
+                    ),
+                    className="hint",
+                ),
+                *notes,
+            ],
+        ),
+        _comparison_geometry(networks, language),
+    ]
+
+
 def _chart(
     network: NetworkFile, specs: list[Any], kind: str, height: int, language: Language
 ) -> Any:
@@ -1576,6 +1685,53 @@ def _compare_page(
                     html.Div(
                         className="field",
                         children=[
+                            html.Label(translate("compare.mode", language)),
+                            dcc.RadioItems(
+                                id="cmp-mode",
+                                options=[
+                                    {
+                                        "label": translate("control.magnitude", language),
+                                        "value": "frequency",
+                                    },
+                                    {
+                                        "label": translate("control.tdr", language),
+                                        "value": "tdr",
+                                    },
+                                ],
+                                value=str(saved.get("mode", "frequency")),
+                                inline=True,
+                                inputStyle={"marginRight": "4px", "marginLeft": "10px"},
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        id="cmp-tdr-row",
+                        className="field",
+                        style={} if saved.get("mode") == "tdr" else {"display": "none"},
+                        children=[
+                            html.Label(translate("tdr.window", language)),
+                            dcc.Dropdown(
+                                id="cmp-tdr-window",
+                                options=[{"label": name, "value": name} for name in tdr_windows()],
+                                value=str(saved.get("tdr_window", "kaiser")),
+                                clearable=False,
+                                style={"width": "130px"},
+                            ),
+                            dcc.Checklist(
+                                id="cmp-tdr-resample",
+                                options=[
+                                    {
+                                        "label": f" {translate('tdr.resample', language)}",
+                                        "value": "on",
+                                    }
+                                ],
+                                value=["on"] if saved.get("tdr_resample") else [],
+                            ),
+                        ],
+                    ),
+                    html.Div(
+                        className="field",
+                        children=[
                             dcc.Checklist(
                                 id="cmp-interpolate",
                                 options=[
@@ -1630,14 +1786,42 @@ def _register_comparison(app: dash.Dash) -> None:
         Input("cmp-files", "value"),
         Input("cmp-interpolate", "value"),
         Input({"kind": "cmp-param", "name": ALL}, "value"),
+        Input("cmp-mode", "value"),
+        Input("cmp-tdr-window", "value"),
+        Input("cmp-tdr-resample", "value"),
         State("comparisons", "data"),
         State("comparison-config", "data"),
         prevent_initial_call=True,
     )
-    def _remember(files: Any, interpolate: Any, params: Any, data: Any, config: Any) -> Any:
+    def _remember(
+        files: Any,
+        interpolate: Any,
+        params: Any,
+        mode: Any,
+        tdr_window: Any,
+        tdr_resample: Any,
+        data: Any,
+        config: Any,
+    ) -> Any:
         """Record what the open comparison is showing, so it survives a switch."""
         active = str((data or {}).get("active") or "1")
-        return saved_comparison(config, active, files=files, params=params, interpolate=interpolate)
+        return saved_comparison(
+            config,
+            active,
+            files=files,
+            params=params,
+            interpolate=interpolate,
+            mode=mode,
+            tdr_window=tdr_window,
+            tdr_resample=tdr_resample,
+        )
+
+    @app.callback(
+        Output("cmp-tdr-row", "style"),
+        Input("cmp-mode", "value"),
+    )
+    def _show_cmp_tdr_row(mode: Any) -> dict[str, str]:
+        return {} if mode == "tdr" else {"display": "none"}
 
     @app.callback(
         Output("cmp-params", "children"),
@@ -1659,12 +1843,25 @@ def _register_comparison(app: dash.Dash) -> None:
         Input("cmp-files", "value"),
         Input("cmp-interpolate", "value"),
         Input({"kind": "cmp-param", "name": ALL}, "value"),
+        Input("cmp-mode", "value"),
+        Input("cmp-tdr-window", "value"),
+        Input("cmp-tdr-resample", "value"),
         Input("language", "data"),
         Input("height", "value"),
+        Input("eps-share", "data"),
         State("open-files", "data"),
     )
     def _draw(
-        chosen: Any, interpolate: Any, ticked: Any, language: Any, height: Any, keys: Any
+        chosen: Any,
+        interpolate: Any,
+        ticked: Any,
+        mode: Any,
+        tdr_window: Any,
+        tdr_resample: Any,
+        language: Any,
+        height: Any,
+        eps_share: Any,
+        keys: Any,
     ) -> Any:
         code = _language(language)
         networks = registry.networks(list(keys or []))
@@ -1676,6 +1873,17 @@ def _register_comparison(app: dash.Dash) -> None:
         specs = [spec for spec in state.available_parameters(picked[0]) if spec.label in names]
         if not specs:
             return views.message(translate("control.pick_one", code), "warn")
+
+        if str(mode) == "tdr":
+            return _compare_tdr(
+                picked,
+                specs,
+                code,
+                height=int(height or 430),
+                window=str(tdr_window or "kaiser"),
+                resample=bool(tdr_resample),
+                eps=float(eps_share) if eps_share else 4.0,
+            )
 
         comparisons = []
         problems = []

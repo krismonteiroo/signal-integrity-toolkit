@@ -294,7 +294,28 @@ def test_a_comparison_records_what_it_is_showing() -> None:
         "files": ["a", "b"],
         "params": ["S11", "S21"],
         "interpolate": True,
+        "mode": "frequency",
+        "tdr_window": "kaiser",
+        "tdr_resample": False,
     }
+
+
+def test_a_comparison_records_its_tdr_mode() -> None:
+    """The view mode and its TDR settings survive a tab switch like the rest."""
+    config = saved_comparison(
+        {},
+        "2",
+        files=["a", "b"],
+        params=[["S11"]],
+        interpolate=[],
+        mode="tdr",
+        tdr_window="hamming",
+        tdr_resample=["on"],
+    )
+
+    assert config["2"]["mode"] == "tdr"
+    assert config["2"]["tdr_window"] == "hamming"
+    assert config["2"]["tdr_resample"] is True
 
 
 def test_recording_one_comparison_leaves_the_others_alone() -> None:

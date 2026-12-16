@@ -294,6 +294,23 @@ _TEXT: dict[str, dict[Language, str]] = {
         "calculados.",
     },
     "compare.resampled": {"en": "Resampled", "pt": "Reamostrado"},
+    "compare.mode": {"en": "View", "pt": "Visualização"},
+    "compare.pick_reflection": {
+        "en": "TDR reads a reflection: tick a reflection parameter (S11, S22, Sdd11...) above.",
+        "pt": "O TDR lê uma reflexão: marque um parâmetro de reflexão (S11, S22, Sdd11...) acima.",
+    },
+    "compare.tdr_window_line": {
+        "en": "Window {window}{beta} · distance at εeff {eps} (Geometry card)",
+        "pt": "Janela {window}{beta} · distância com εeff {eps} (cartão de Geometria)",
+    },
+    "compare.tdr_file_line": {
+        "en": "{label}: DC Γ {dc} · resolution ≈ {res} mm · alias-free ≈ {rng} m{resampled}",
+        "pt": "{label}: Γ DC {dc} · resolução ≈ {res} mm · alcance ≈ {rng} m{resampled}",
+    },
+    "compare.tdr_resampled_mark": {
+        "en": " · resampled (computed points)",
+        "pt": " · reamostrado (pontos calculados)",
+    },
     "compare.already_shared": {
         "en": "These files already sample the same frequencies, so there is nothing "
         "to interpolate and the chart is unchanged. The option matters only when "

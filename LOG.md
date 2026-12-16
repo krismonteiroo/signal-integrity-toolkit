@@ -871,3 +871,32 @@ blob - one phantom step instead of the two real ones. The width is physics
 now, 1/BW of two-way time whatever the padding (`TdrProfile.bandwidth_hz`
 carries it), and the two grids now find the same two steps at the same
 positions.
+
+---
+
+## 2026-12-16 (later) — the TDR mode in Compare
+
+**Status.** 1477 tests pass, ruff and `mypy --strict` clean. Nothing pushed.
+
+A **View** switch per comparison - Magnitude or TDR (Z) - saved in the
+comparison's config like every other setting, so each tab keeps its own view
+and a new tab opens on the default. In TDR view the compared files' impedance
+profiles are overlaid on one distance axis (the Geometry card's εeff), with a
+window dropdown and the resample opt-in; per-file caption lines carry each
+sweep's own DC Γ, resolution and alias-free range, because the sweeps need
+not match. The geometry rows stay beneath the chart.
+
+Two boundaries drawn on purpose:
+
+- **The gate stays on Analyze.** Gating is per-structure surgery; a gate that
+  fits one file misleads on the next, and a per-file gate UI inside Compare
+  would cost more space than the insight is worth. The comparison answers
+  "same structure in the same places" - the staircase pair screenshot shows
+  exactly that, with the connector's masking bias visible as one trace riding
+  above the other behind the launch.
+- **TDR view needs a reflection ticked.** S21 alone gets "tick a reflection
+  parameter" rather than a silent guess.
+
+Journeys: the overlay (per-file captions, geometry retained, no console
+errors) and the mode surviving a tab switch while a new tab opens on
+Magnitude.

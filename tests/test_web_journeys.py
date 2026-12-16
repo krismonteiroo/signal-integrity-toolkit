@@ -793,3 +793,67 @@ def test_an_uploaded_vna_sweep_reaches_tdr_through_the_resample_option(
     assert "+25.0" in body or "+24.9" in body, "and it is the staircase"
     assert "computed, not measured" in body, "the resampling is declared"
     assert errors_on(page) == []
+
+
+def test_the_compare_tab_overlays_tdr_profiles(page: Page) -> None:
+    """Asked for: the TDR in Compare too.
+
+    The question it answers is "do these boards have the same structure in
+    the same places", read as overlaid impedance profiles.
+    """
+    import re
+
+    for name in (r"line_stepped_z$", r"line_stepped_z_connector$"):
+        if page.locator("details.help").get_attribute("open") is None:
+            page.click("details.help > summary")
+            page.wait_for_timeout(400)
+        page.locator("#samples label", has_text=re.compile(name)).locator("input").check()
+        page.wait_for_timeout(1500)
+    page.click("details.help > summary")
+    page.wait_for_timeout(800)
+
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
+    page.wait_for_selector("#cmp-body .js-plotly-plot", timeout=30_000)
+
+    # TDR reads a reflection; S21 alone must say so rather than guess.
+    page.locator("#cmp-mode").get_by_text("TDR (Z)").click()
+    page.wait_for_timeout(2500)
+    assert "tick a reflection" in page.locator("#cmp-body").inner_text().lower()
+
+    page.locator(".params > label", has_text="S11").locator("input").check()
+    page.wait_for_selector("#cmp-body .js-plotly-plot", timeout=30_000)
+    page.wait_for_timeout(1500)
+
+    body = page.locator("#cmp-body").inner_text()
+    assert "line_stepped_z" in body and "connector" in body, "one profile per file"
+    assert "resolution" in body, "the per-file caption names its limits"
+    assert "Window kaiser" in body or "kaiser" in body
+    assert page.locator("#cmp-body .georow").count() == 2, "the geometry stays"
+    assert errors_on(page) == []
+
+
+def test_the_compare_tdr_mode_survives_a_tab_switch(page: Page) -> None:
+    """The mode is part of a comparison's settings, saved like the rest."""
+    open_sample(page, "line_lossy_10mm")
+    open_sample(page, SAMPLE_A)
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
+    page.wait_for_selector(".cmpstrip", timeout=30_000)
+
+    page.locator(".params > label", has_text="S11").locator("input").check()
+    page.wait_for_timeout(1500)
+    page.locator("#cmp-mode").get_by_text("TDR (Z)").click()
+    page.wait_for_timeout(2500)
+
+    page.click("#cmp-add")
+    page.wait_for_timeout(2500)
+    checked = page.locator("#cmp-mode input:checked")
+    assert checked.count() == 1
+    # The new comparison opens on the default view, not on a copy.
+    assert "Magnitude" in page.locator("#cmp-mode label", has_text="Magnitude").inner_text()
+
+    page.locator(".cmptab", has_text="1").first.locator(".label").click()
+    page.wait_for_timeout(2500)
+
+    body = page.locator("#cmp-body").inner_text()
+    assert "resolution" in body, "comparison 1 came back in TDR mode"
+    assert errors_on(page) == []
