@@ -857,3 +857,39 @@ def test_the_compare_tdr_mode_survives_a_tab_switch(page: Page) -> None:
     body = page.locator("#cmp-body").inner_text()
     assert "resolution" in body, "comparison 1 came back in TDR mode"
     assert errors_on(page) == []
+
+
+def test_a_many_port_upload_is_offered_a_cut_with_the_reason_stated(
+    page: Page, tmp_path: Path
+) -> None:
+    """The 40-port question, end to end on a 12-port (same cap, small file).
+
+    The loader reads it, the page offers reflections, port-1 paths and the
+    first pair's mixed-mode - and says that is a cut, not the matrix.
+    """
+    import numpy as np
+    import skrf
+
+    hz = np.arange(1, 41, dtype=np.float64) * 250e6
+    ports = 12
+    s = np.zeros((hz.size, ports, ports), dtype=np.complex128)
+    for k in range(ports):
+        s[:, k, k] = 0.1
+    for k in range(ports - 1):
+        s[:, k, k + 1] = s[:, k + 1, k] = 0.8
+    network = skrf.Network(frequency=skrf.Frequency.from_f(hz, unit="Hz"), s=s, z0=50)
+    network.write_touchstone("manyport", dir=str(tmp_path), form="ri")
+    staged = tmp_path / "manyport.s12p"
+    assert staged.is_file()
+
+    page.locator("#upload input[type=file]").set_input_files(str(staged))
+    page.wait_for_selector("#file-list >> text=manyport", timeout=30_000)
+    page.wait_for_timeout(2000)
+
+    body = page.locator(".main").inner_text()
+    assert "12 ports" in body, "the cut announces itself and says why"
+    assert "full matrix" in body.lower()
+
+    toggles = page.locator(".params input[type=checkbox]")
+    assert toggles.count() == 12 + 11 + 4, f"a cut, not {12 * 12 + 4 * 36}: {toggles.count()}"
+    assert errors_on(page) == []

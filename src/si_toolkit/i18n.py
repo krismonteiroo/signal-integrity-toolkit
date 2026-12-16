@@ -172,6 +172,14 @@ _TEXT: dict[str, dict[Language, str]] = {
         "pt": "Marque ao menos um parâmetro à esquerda para plotá-lo.",
     },
     "control.points": {"en": "{label} — {points} points", "pt": "{label} — {points} pontos"},
+    "control.params_capped": {
+        "en": "This network has {ports} ports, so only its reflections, the paths "
+        "driven from port 1 and the first pair's mixed-mode parameters are offered "
+        "here. The full matrix is in the S-parameters CSV download.",
+        "pt": "Esta rede tem {ports} portas, então apenas as reflexões, os caminhos "
+        "excitados pela porta 1 e os parâmetros mixed-mode do primeiro par são "
+        "oferecidos aqui. A matriz completa está no download de parâmetros S em CSV.",
+    },
     # ----------------------------------------------------------------- tdr
     "tdr.parameter": {"en": "Parameter", "pt": "Parâmetro"},
     "tdr.window": {"en": "Window", "pt": "Janela"},

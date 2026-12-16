@@ -385,3 +385,66 @@ def test_the_launcher_offers_a_port_and_a_browser_switch() -> None:
     browser.assert_not_called()
     assert isinstance(launch.DEFAULT_PORT, int)
     assert argparse  # the launcher parses its own arguments
+
+
+def many_port_network(n_ports: int) -> NetworkFile:
+    """Build a small sweep with many ports, for the offer-cap tests."""
+    import skrf
+
+    hz = np.arange(1, 21, dtype=np.float64) * 100e6
+    s = np.zeros((hz.size, n_ports, n_ports), dtype=np.complex128)
+    for k in range(n_ports):
+        s[:, k, k] = 0.1
+    for k in range(n_ports - 1):
+        s[:, k, k + 1] = s[:, k + 1, k] = 0.8
+    raw = skrf.Network(frequency=skrf.Frequency.from_f(hz, unit="Hz"), s=s, z0=50)
+    return NetworkFile(raw, Path(f"probe{n_ports}.s{n_ports}p"), label=f"probe{n_ports}")
+
+
+def test_a_small_network_offers_its_whole_matrix() -> None:
+    """Below the cap nothing changes: a 4-port offers all 32 parameters."""
+    network = many_port_network(4)
+
+    specs = state.available_parameters(network)
+
+    assert not state.parameters_capped(network)
+    assert len(specs) == 4 + 12 + 16
+
+
+def test_a_forty_port_is_offered_a_cut_not_three_thousand_checkboxes() -> None:
+    """The page question: what happens on a 40-port file.
+
+    The loader reads it and the report already cuts to the paths driven from
+    port 1; without the same cut here the page would render 3200 checkboxes,
+    each a live callback input. The offer is now every reflection, the
+    port-1-driven transmissions and the first pair's mixed-mode parameters.
+    """
+    network = many_port_network(40)
+
+    specs = state.available_parameters(network)
+
+    assert state.parameters_capped(network)
+    assert len(specs) == 40 + 39 + 4
+    labels = [spec.label for spec in specs]
+    assert "S21" in labels and "S11" in labels and "Sdd11" in labels
+    assert "S23" not in labels, "paths not driven from port 1 are cut"
+    assert "Sdd22" not in labels, "pairs beyond the first are cut"
+
+
+def test_the_cap_threshold_matches_the_report_s() -> None:
+    """One threshold, one story.
+
+    The page and the summary must agree about what "too many to list" means.
+    """
+    from si_toolkit.report.summary import _MAX_PORTS_TO_SUMMARIZE
+
+    assert state.MAX_PORTS_TO_OFFER == _MAX_PORTS_TO_SUMMARIZE
+
+
+def test_every_capped_offer_still_computes() -> None:
+    """Each offered parameter must actually work, cap or no cap."""
+    network = many_port_network(12)
+
+    for spec in state.available_parameters(network):
+        traces = state.build_traces(network, [spec])
+        assert traces[0].values.shape[0] == 20

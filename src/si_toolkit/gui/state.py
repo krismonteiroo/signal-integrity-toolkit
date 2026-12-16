@@ -198,19 +198,45 @@ def describe(network: NetworkFile, *, language: Language = DEFAULT_LANGUAGE) -> 
     }
 
 
-def available_parameters(network: NetworkFile) -> list[ParameterSpec]:
-    """Return every parameter this network can offer, in a sensible order.
+#: Above this port count the full parameter list is not offered. With N ports
+#: there are N^2 single-ended parameters and another (N/2)^2 per mixed mode -
+#: a 40-port would put 3200 checkboxes on the page - so a large network gets
+#: the same cut the report already makes: everything driven from port 1.
+#: Deliberately the same threshold as the report's, so the page and the
+#: summary tell one story about what "too many to list" means.
+MAX_PORTS_TO_OFFER = 8
 
-    Reflections first, then transmissions, then the mixed-mode parameters when
-    the port count is even. Listing what the file actually has avoids the
-    commonest GUI failure, which is offering a control that errors when used.
+
+def parameters_capped(network: NetworkFile) -> bool:
+    """Return whether the offered parameter list is a cut, not the matrix."""
+    return network.n_ports > MAX_PORTS_TO_OFFER
+
+
+def available_parameters(network: NetworkFile) -> list[ParameterSpec]:
+    """Return the parameters this network can offer, in a sensible order.
+
+    Reflections first, then transmissions, then the mixed-mode parameters
+    when the port count is even. Listing what the file actually has avoids
+    the commonest GUI failure, which is offering a control that errors when
+    used.
+
+    Above :data:`MAX_PORTS_TO_OFFER` ports the list is cut rather than the
+    page flooded: every reflection, the transmissions driven from port 1,
+    and the first pair's mixed-mode parameters. The full matrix stays
+    reachable through the CSV export, and :func:`parameters_capped` tells
+    the page to say so.
     """
     ports = range(1, network.n_ports + 1)
     specs = [ParameterSpec(m, m) for m in ports]
-    specs += [ParameterSpec(m, n) for n in ports for m in ports if m != n]
+
+    if parameters_capped(network):
+        specs += [ParameterSpec(m, 1) for m in ports if m != 1]
+    else:
+        specs += [ParameterSpec(m, n) for n in ports for m in ports if m != n]
 
     if network.n_ports >= _MIN_BAND_POINTS and network.n_ports % 2 == 0:
-        pairs = range(1, network.n_ports // 2 + 1)
+        last_pair = 1 if parameters_capped(network) else network.n_ports // 2
+        pairs = range(1, last_pair + 1)
         for mode in ("dd", "cc", "cd", "dc"):
             specs += [ParameterSpec(m, n, mode) for n in pairs for m in pairs]
     return specs

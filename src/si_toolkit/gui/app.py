@@ -872,6 +872,11 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                 id="analyze-params",
                 className="field",
             ),
+            *(
+                [views.message(translate("control.params_capped", language, ports=first.n_ports))]
+                if state.parameters_capped(first)
+                else []
+            ),
             _geometry_card(first, language),
             _tdr_settings(first, language),
             html.Div(id="analyze-body"),
@@ -1755,6 +1760,19 @@ def _compare_page(
                 ),
                 id="cmp-params",
                 className="field",
+            ),
+            *(
+                [
+                    views.message(
+                        translate(
+                            "control.params_capped",
+                            language,
+                            ports=networks[labels.index(files[0])].n_ports,
+                        )
+                    )
+                ]
+                if state.parameters_capped(networks[labels.index(files[0])])
+                else []
             ),
             dcc.Store(id="cmp-defaults", data={"params": params}),
             html.Div(id="cmp-body"),

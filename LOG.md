@@ -900,3 +900,37 @@ Two boundaries drawn on purpose:
 Journeys: the overlay (per-file captions, geometry retained, no console
 errors) and the mode surviving a tab switch while a new tab opens on
 Magnitude.
+
+---
+
+## 2026-12-16 (ports) — what a 40-port file does, answered by trying it
+
+Kris asked what would happen reading a file with, say, 40 ports. Measured
+rather than guessed, by generating a synthetic `.s40p` and pushing it through
+every path.
+
+**What already worked.** The loader reads it (3.5 MB, 0.14 s). The summary
+has carried a guard since Stage 5 - above 8 ports it reports only the paths
+driven from port 1 and says so in a note. The written reading, the geometry
+delay, the TDR and the report ZIP all completed.
+
+**What did not.** `available_parameters` returned **3200** specs - N² single-
+ended plus 4·(N/2)² mixed-mode - and the page renders one checkbox per spec,
+each a live callback input. Nothing errored; it would simply have produced an
+unusable page and a callback graph to match.
+
+**The fix: the same cut the report already makes.** Above
+`MAX_PORTS_TO_OFFER = 8` - deliberately the same threshold as the summary's,
+with a test pinning them equal so the page and the report tell one story -
+the offer is every reflection, the transmissions driven from port 1, and the
+first pair's mixed-mode parameters. 40 ports now offers **83** instead of
+3200, and the page says what it cut and that the full matrix is in the CSV
+download. The cap note appears on both Analyze and Compare.
+
+Tests: the cut's exact shape at 4/12/40 ports, every offered parameter still
+computing, the two thresholds pinned equal, and a browser journey uploading a
+12-port that asserts the note appears and exactly 27 checkboxes render.
+
+**Known and deliberate**: a large file is still read whole into memory, and
+the report ZIP on a 40-port takes ~5 s because it renders figures. Both are
+honest costs of a local tool; neither is hidden.
