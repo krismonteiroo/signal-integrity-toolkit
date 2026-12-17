@@ -36,7 +36,7 @@ from si_toolkit.gui import registry
 from si_toolkit.gui.app import build_app
 
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
-    from playwright.sync_api import Page
+    from playwright.sync_api import Locator, Page
 
 pytestmark = [pytest.mark.gui, pytest.mark.browser]
 
@@ -103,8 +103,8 @@ def page(server: str) -> Iterator[Page]:
 
 def open_sample(page: Page, name: str) -> None:
     """Open one example dataset through the Help panel, as a user would."""
-    if page.locator("details.help").get_attribute("open") is None:
-        page.click("details.help > summary")
+    if page.locator("details.help:has(#samples)").get_attribute("open") is None:
+        page.click("details.help:has(#samples) > summary")
         page.wait_for_timeout(400)
     page.locator("#samples label", has_text=name).locator("input").check()
     # Wait on the file appearing rather than on a timer, so one selection
@@ -121,21 +121,32 @@ def open_sample(page: Page, name: str) -> None:
 PERSISTENT = ("height", "width", "samples", "upload", "file-list", "refresh", "language")
 
 
+def visible_pane(page: Page) -> Locator:
+    """Return whichever tab pane is on screen.
+
+    Both panes live in the document at once - that is what stops a callback
+    from reading a control the other tab took away - so a query for "S11"
+    matches the hidden tab too. Scoping to the visible pane asks the same
+    question a user does: the one they can actually see.
+    """
+    return page.locator("#analyze-pane:visible, #compare-pane:visible")
+
+
 def toggle(page: Page, name: str) -> None:
-    """Tick the matrix cell for one parameter.
+    """Tick the matrix cell for one parameter, in the tab on screen.
 
     Cells carry their parameter as a title, which is how a cell is addressed
     now that the picker is a grid rather than a strip of named pills.
     """
-    page.locator(
+    visible_pane(page).locator(
         f'td[title="{name}"] input, label:has(> span:text-is("{name}")) input'
     ).first.check()
 
 
 def ticked_names(page: Page) -> set[str]:
-    """Return the parameters currently ticked anywhere in the picker."""
+    """Return the parameters ticked in the picker of the tab on screen."""
     found = set()
-    cells = page.locator("td[title]")
+    cells = visible_pane(page).locator("td[title]")
     for index in range(cells.count()):
         cell = cells.nth(index)
         box = cell.locator("input")
@@ -145,8 +156,16 @@ def ticked_names(page: Page) -> set[str]:
 
 
 def errors_on(page: Any) -> list[str]:
-    """Return the JavaScript errors worth failing a test over."""
-    return [text for text in dict.fromkeys(page.console_errors) if "nonexistent object" not in text]
+    """Return the JavaScript errors worth failing a test over: all of them.
+
+    This filter used to drop every "a nonexistent object was used in an
+    Input" notice as ordinary per-tab noise. It was not: the page swapped
+    one tab's controls out for the other's while callbacks still read them,
+    and Dash was reporting a real race it then skipped. Both tabs live in
+    the document now, so there is nothing left to excuse - and a filter that
+    excuses nothing is the only one that can catch this class again.
+    """
+    return list(dict.fromkeys(page.console_errors))
 
 
 def missing_object_notices(page: Any) -> list[str]:
@@ -518,13 +537,15 @@ def test_a_comparison_keeps_its_settings_when_you_leave_and_return(page: Page) -
     # Give the first comparison a parameter it does not have by default.
     toggle(page, "S12")
     page.wait_for_timeout(2000)
-    assert page.locator(".params input:checked").count() == 2
+    assert visible_pane(page).locator(".params input:checked").count() == 2
 
     # A second comparison must open on the defaults, not on a copy.
     page.click("#cmp-add")
     page.wait_for_timeout(2500)
     assert "2" in page.locator(".cmptab.on").inner_text()
-    assert page.locator(".params input:checked").count() == 1, "the new tab copied the old one"
+    assert visible_pane(page).locator(".params input:checked").count() == 1, (
+        "the new tab copied the old one"
+    )
 
     # Change it, then go back: each must be as it was left.
     toggle(page, "S11")
@@ -712,12 +733,12 @@ def open_stepped(page: Page) -> None:
     """Open the TDR reference dataset and switch the chart to TDR."""
     import re
 
-    if page.locator("details.help").get_attribute("open") is None:
-        page.click("details.help > summary")
+    if page.locator("details.help:has(#samples)").get_attribute("open") is None:
+        page.click("details.help:has(#samples) > summary")
         page.wait_for_timeout(400)
     page.locator("#samples label", has_text=re.compile(r"line_stepped_z$")).locator("input").check()
     page.wait_for_selector("#file-list >> text=line_stepped_z", timeout=30_000)
-    page.click("details.help > summary")
+    page.click("details.help:has(#samples) > summary")
     page.wait_for_timeout(1000)
     page.get_by_text("TDR (Z)", exact=True).click()
     page.wait_for_timeout(3000)
@@ -826,12 +847,12 @@ def test_the_compare_tab_overlays_tdr_profiles(page: Page) -> None:
     import re
 
     for name in (r"line_stepped_z$", r"line_stepped_z_connector$"):
-        if page.locator("details.help").get_attribute("open") is None:
-            page.click("details.help > summary")
+        if page.locator("details.help:has(#samples)").get_attribute("open") is None:
+            page.click("details.help:has(#samples) > summary")
             page.wait_for_timeout(400)
         page.locator("#samples label", has_text=re.compile(name)).locator("input").check()
         page.wait_for_timeout(1500)
-    page.click("details.help > summary")
+    page.click("details.help:has(#samples) > summary")
     page.wait_for_timeout(800)
 
     page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
@@ -1036,18 +1057,21 @@ def test_the_tdr_parameter_box_follows_the_file(page: Page, tmp_path: Path) -> N
 
     page.locator("#analyze-file").click()
     page.wait_for_timeout(700)
-    page.get_by_text("sixport", exact=True).last.click()
+    page.locator('[role="option"], .dash-dropdown-option').get_by_text(
+        "sixport", exact=True
+    ).last.click()
     page.wait_for_timeout(3000)
 
-    page.get_by_text("TDR", exact=False).first.click()
+    page.locator("#analyze-kind").get_by_text("TDR", exact=False).first.click()
     page.wait_for_timeout(2000)
     page.locator("#tdr-param").click()
     page.wait_for_timeout(900)
 
+    options = page.locator('[role="option"], .dash-dropdown-option')
     for name in ("S33", "S44", "S55", "S66"):
-        assert page.get_by_text(name, exact=True).count(), f"{name} is a reflection of this file"
+        assert options.get_by_text(name, exact=True).count(), f"{name} is a reflection here"
 
-    page.get_by_text("S44", exact=True).last.click()
+    options.get_by_text("S44", exact=True).last.click()
     page.wait_for_timeout(3000)
     assert "S44" in page.locator("#tdr-param").inner_text()
     assert page.locator("#analyze-body .js-plotly-plot").count() == 1, "and it draws"
@@ -1055,8 +1079,65 @@ def test_the_tdr_parameter_box_follows_the_file(page: Page, tmp_path: Path) -> N
     # back to the two-port: S44 cannot survive, and the chart must not break
     page.locator("#analyze-file").click()
     page.wait_for_timeout(900)
-    page.get_by_text(SAMPLE_A, exact=True).last.click()
+    page.locator('[role="option"], .dash-dropdown-option').get_by_text(
+        SAMPLE_A, exact=True
+    ).last.click()
     page.wait_for_timeout(3500)
     assert "S11" in page.locator("#tdr-param").inner_text()
     assert page.locator("#analyze-body .js-plotly-plot").count() == 1
+    assert errors_on(page) == []
+
+
+def test_switching_tabs_never_reads_a_control_that_is_gone(page: Page) -> None:
+    """Reported as a red "Errors 1" badge the moment debug mode was on.
+
+    Each tab's controls used to be built by the callback that fills the
+    page, so switching tabs destroyed one set while callbacks still named
+    them as Inputs. Dash reported it - "a nonexistent object was used in an
+    Input" - and skipped the callback. Nothing visibly broke, which is
+    exactly why it survived: the suite was filtering that notice out.
+
+    Both panes live in the document now and the tab only changes which is
+    shown, so this walks the sequence that used to complain and lets the
+    strict error check speak for it.
+    """
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+
+    for _ in range(2):
+        page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
+        page.wait_for_selector(".cmpstrip", timeout=30_000)
+        page.wait_for_timeout(1200)
+        page.click("#lang-pt")
+        page.wait_for_timeout(2500)
+
+        page.locator(".dash-tabs").get_by_text("Analisar", exact=True).click()
+        page.wait_for_timeout(2000)
+        page.click("#lang-en")
+        page.wait_for_timeout(2500)
+
+    assert visible_pane(page).locator(".smatrix").count(), "Analyze came back intact"
+    assert errors_on(page) == []
+
+
+def test_a_comparison_added_from_another_tab_leaves_analyze_alone(page: Page) -> None:
+    """Adding a comparison is not an event about the Analyze pane.
+
+    Both panes were briefly rebuilt together, which tore down the geometry
+    fields while the callback that keeps them agreeing was reading them.
+    The two panes have their own reasons to redraw now.
+    """
+    open_sample(page, SAMPLE_A)
+    open_sample(page, SAMPLE_B)
+
+    page.locator(".dash-tabs").get_by_text("Compare", exact=True).click()
+    page.wait_for_selector(".cmpstrip", timeout=30_000)
+    page.click("#cmp-add")
+    page.wait_for_timeout(2500)
+    page.locator("#refresh").click()
+    page.wait_for_timeout(3500)
+
+    page.locator(".dash-tabs").get_by_text("Analyze", exact=True).click()
+    page.wait_for_timeout(2000)
+    assert page.locator("#geo-delay").count(), "the geometry calculator survived"
     assert errors_on(page) == []

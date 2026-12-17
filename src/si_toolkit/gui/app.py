@@ -55,6 +55,12 @@ __all__ = [
 
 _MIN_FILES_TO_COMPARE = 2
 
+#: The style that takes a block off the screen without taking it out of the
+#: document. Controls a callback reads as an Input have to keep existing even
+#: when they are not on show, or Dash reports the callback against a
+#: nonexistent object and skips it.
+HIDDEN: dict[str, str] = {"display": "none"}
+
 #: Chart kinds, keyed by a stable token so a change of language cannot change
 #: which one is selected.
 CHART_KINDS: tuple[str, ...] = ("magnitude", "phase", "groupdelay", "tdr")
@@ -337,6 +343,11 @@ def layout() -> html.Div:
             # The one effective permittivity, written by the geometry card and
             # read by the TDR distance axis: the assumption is entered once.
             dcc.Store(id="eps-share", data=4.0),
+            # Which parameter a comparison CSV should carry. The dropdown
+            # that sets it is rebuilt whenever the comparison is redrawn;
+            # the answer it gave has to outlive that, or the download
+            # callback reads a control that is briefly not there.
+            dcc.Store(id="cmp-download-choice"),
             dcc.Download(id="download"),
             views.topbar(),
             html.Div(
@@ -451,7 +462,17 @@ def layout() -> html.Div:
                                     ),
                                 ],
                             ),
-                            html.Div(id="page"),
+                            html.Div(
+                                id="page",
+                                children=[
+                                    # Both panes are born with the page and
+                                    # never leave it. A callback fills each
+                                    # one; the tab only decides which is
+                                    # shown. See _show_tab.
+                                    html.Div(id="analyze-pane"),
+                                    html.Div(id="compare-pane", style=HIDDEN),
+                                ],
+                            ),
                         ],
                     ),
                 ],
@@ -571,7 +592,7 @@ def register(app: dash.Dash) -> None:
         Input("files-open", "data"),
     )
     def _show_files(shown: Any) -> dict[str, str]:
-        return {} if shown else {"display": "none"}
+        return {} if shown else HIDDEN
 
     @app.callback(
         Output("file-list", "children"),
@@ -636,35 +657,62 @@ def register(app: dash.Dash) -> None:
         }
 
     @app.callback(
-        Output("page", "children"),
-        Input("tab", "value"),
+        Output("analyze-pane", "children"),
+        Input("open-files", "data"),
+        Input("language", "data"),
+    )
+    def _draw_analyze(keys: Any, language: Any) -> Any:
+        """Fill the Analyze pane, and only when something about it changed.
+
+        Swapping one tab's controls out for the other's used to destroy ids
+        that other callbacks read as Inputs, and Dash reports exactly that:
+        "a nonexistent object was used in an Input". It then skips the
+        callback, so nothing visibly breaks - but it is a real complaint
+        about a real race, and in debug mode it is a red badge on the page.
+
+        The inputs here are deliberately narrow. Adding a comparison, moving
+        the chart-height slider or changing the reading width are not events
+        about this pane, and rebuilding it for them would tear down controls
+        that callbacks are reading - which is the same fault in a new place.
+        """
+        code = _language(language)
+        networks = registry.networks(list(keys or []))
+        if not networks:
+            return views.message(translate("app.empty", code))
+        return _analyze_page(networks, code)
+
+    @app.callback(
+        Output("compare-pane", "children"),
         Input("open-files", "data"),
         Input("language", "data"),
         Input("height", "value"),
-        Input("width", "value"),
         Input("comparisons", "data"),
         # State, not Input: saving a setting must not redraw the page the
         # setting was just typed into.
         State("comparison-config", "data"),
     )
-    def _draw_page(
-        tab: Any,
-        keys: Any,
-        language: Any,
-        height: Any,
-        width: Any,
-        comparisons: Any,
-        config: Any,
-    ) -> Any:
+    def _draw_compare(keys: Any, language: Any, height: Any, comparisons: Any, config: Any) -> Any:
+        """Fill the Compare pane. Same bargain, its own set of reasons."""
         code = _language(language)
         networks = registry.networks(list(keys or []))
-
         if not networks:
             return views.message(translate("app.empty", code))
+        return _compare_page(networks, code, int(height or 430), comparisons, config)
 
+    @app.callback(
+        Output("analyze-pane", "style"),
+        Output("compare-pane", "style"),
+        Input("tab", "value"),
+    )
+    def _show_tab(tab: Any) -> tuple[dict[str, str], dict[str, str]]:
+        """Reveal one pane and hide the other, without rebuilding either.
+
+        This is the whole point of building both: switching tabs is now a
+        style change, so no control a callback reads ever stops existing.
+        """
         if tab == "compare":
-            return _compare_page(networks, code, int(height or 430), comparisons, config)
-        return _analyze_page(networks, code)
+            return HIDDEN, {}
+        return {}, HIDDEN
 
     @app.callback(
         Output("download", "data"),
@@ -714,7 +762,7 @@ def register(app: dash.Dash) -> None:
         names which; leaving the matrix beside it offers a second, silently
         contradicting way to choose the same thing.
         """
-        hidden = {"display": "none"}
+        hidden = HIDDEN
         if kind == "tdr":
             return {}, hidden, hidden
         return hidden, {}, {}
@@ -763,7 +811,7 @@ def register(app: dash.Dash) -> None:
         Input("geo-delay", "value"),
         Input("geo-eps", "value"),
         Input("geo-length", "value"),
-        Input("analyze-file", "value"),
+        State("analyze-file", "value"),
         State("geo-fixed", "data"),
         State("language", "data"),
         State("open-files", "data"),
@@ -792,17 +840,8 @@ def register(app: dash.Dash) -> None:
 
         trigger = callback_context.triggered_id
         edited = {"geo-delay": "delay", "geo-eps": "eps", "geo-length": "length"}.get(str(trigger))
-
         if edited is None:
-            # A change of file: reseed the measured delay and re-settle.
-            settled = state.solve_geometry(
-                fixed="delay",
-                edited="eps",
-                delay_ps=measured * 1e12,
-                eps_eff=float(eps) if eps else None,
-                length_mm=None,
-            )
-            return settled.delay_ps, settled.eps_eff, settled.length_mm, shown, settled.eps_eff
+            raise dash.exceptions.PreventUpdate
 
         settled = state.solve_geometry(
             fixed=str(fixed or "delay"),
@@ -1039,7 +1078,7 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                 else [],
                 id="analyze-params-note",
             ),
-            _geometry_card(first, language),
+            html.Div(_geometry_card(first, language), id="geo-card"),
             _tdr_settings(first, language),
             html.Div(id="analyze-body"),
         ]
@@ -1055,6 +1094,12 @@ def _register_analysis(app: dash.Dash) -> None:
         Output("analyze-band", "value"),
         Output("analyze-params", "children"),
         Output("analyze-params-note", "children"),
+        # Rebuilt here rather than written field by field. A file change
+        # reseeds the whole calculator - measured delay, pin, the lot - and
+        # replacing the card does that in one move, in the callback that
+        # already owns "the file changed".
+        Output("geo-card", "children"),
+        Output("eps-share", "data", allow_duplicate=True),
         Input("analyze-file", "value"),
         State("language", "data"),
         State("open-files", "data"),
@@ -1085,6 +1130,8 @@ def _register_analysis(app: dash.Dash) -> None:
             [views.message(translate("control.params_capped", code, ports=chosen.n_ports))]
             if state.parameters_capped(chosen)
             else [],
+            _geometry_card(chosen, code),
+            state.DEFAULT_EPS_EFF,
         )
 
     @app.callback(
@@ -1132,6 +1179,10 @@ def _register_analysis(app: dash.Dash) -> None:
         Input("tdr-resample", "value"),
         Input("eps-share", "data"),
         State("open-files", "data"),
+        # The page it draws into does not exist until a file is open, and
+        # a callback that fires before its own inputs exist is the complaint
+        # Dash reports and then skips.
+        prevent_initial_call=True,
     )
     def _draw(
         label: Any,
@@ -2047,7 +2098,7 @@ def _register_comparison(app: dash.Dash) -> None:
         Input("cmp-mode", "value"),
     )
     def _show_cmp_tdr_row(mode: Any) -> dict[str, str]:
-        return {} if mode == "tdr" else {"display": "none"}
+        return {} if mode == "tdr" else HIDDEN
 
     @app.callback(
         Output("cmp-params", "children"),
@@ -2084,6 +2135,10 @@ def _register_comparison(app: dash.Dash) -> None:
         Input("height", "value"),
         Input("eps-share", "data"),
         State("open-files", "data"),
+        # The page it draws into does not exist until a file is open, and
+        # a callback that fires before its own inputs exist is the complaint
+        # Dash reports and then skips.
+        prevent_initial_call=True,
     )
     def _draw(
         chosen: Any,
@@ -2186,9 +2241,17 @@ def _register_comparison(app: dash.Dash) -> None:
         return blocks
 
     @app.callback(
+        Output("cmp-download-choice", "data"),
+        Input("cmp-download-for", "value"),
+    )
+    def _remember_download_choice(wanted: Any) -> Any:
+        """Park the chosen CSV parameter somewhere that outlives a redraw."""
+        return wanted
+
+    @app.callback(
         Output("download", "data", allow_duplicate=True),
         Input({"kind": "cmp-dl", "what": ALL}, "n_clicks"),
-        State("cmp-download-for", "value"),
+        State("cmp-download-choice", "data"),
         State("cmp-files", "value"),
         State("cmp-interpolate", "value"),
         State({"kind": "cmp-param", "name": ALL}, "value"),

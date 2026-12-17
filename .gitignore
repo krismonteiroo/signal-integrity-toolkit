@@ -33,3 +33,6 @@ Thumbs.db
 # redistribute. Never commit this directory and never reference it from the
 # documentation; the repository ships synthetic datasets only.
 data_examples/
+
+# Screenshots Kris drops in for review. Local only, never shipped.
+_images/
