@@ -125,7 +125,7 @@ def page(server: str) -> Iterator[Page]:
         problems: list[str] = []
         view.on("console", lambda m: problems.append(m.text) if m.type == "error" else None)
         view.on("pageerror", lambda e: problems.append(str(e)))
-        view.console_errors = problems  # type: ignore[attr-defined]
+        view.console_errors = problems
 
         view.goto(server, wait_until="networkidle", timeout=60_000)
         view.wait_for_selector(".topbar", timeout=30_000)
@@ -365,7 +365,8 @@ def test_the_parameters_are_an_s_matrix(page: Page) -> None:
     )
     # Everything - matrix, mixed-mode grids, Clear - on one line.
     box = page.locator(".params").first.bounding_box()
-    assert box is not None and box["height"] < 200, f"picker is {box['height']}px tall"
+    assert box is not None, "the picker is on screen"
+    assert box["height"] < 200, f"picker is {box['height']}px tall"
 
 
 def test_ticking_a_parameter_redraws_the_chart(page: Page) -> None:

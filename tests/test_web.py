@@ -235,31 +235,39 @@ def test_a_new_comparison_is_the_one_you_land_on() -> None:
     comparison took the view back to the beginning. Here the page says which
     tab is open.
     """
-    tabs, _ = next_comparisons("cmp-add", {"ids": ["1"], "active": "1"}, {}, 1)
+    outcome = next_comparisons("cmp-add", {"ids": ["1"], "active": "1"}, {}, 1)
 
+    assert outcome is not None, "adding a comparison changes something"
+    tabs, _ = outcome
     assert tabs == {"ids": ["1", "2"], "active": "2"}
 
 
 def test_a_new_comparison_does_not_inherit_the_last_one() -> None:
     """Reported: opening a tab showed a copy of the one before it."""
-    _, config = next_comparisons("cmp-add", HELD, {"2": {"params": ["S11"]}}, 1)
+    outcome = next_comparisons("cmp-add", HELD, {"2": {"params": ["S11"]}}, 1)
 
+    assert outcome is not None
+    _, config = outcome
     assert "3" not in config, "the new comparison must start on the defaults"
     assert config["2"] == {"params": ["S11"]}, "and must not disturb the old one"
 
 
 def test_closing_the_open_comparison_falls_back_to_the_first() -> None:
-    tabs, config = next_comparisons(
+    outcome = next_comparisons(
         {"kind": "cmp-close", "id": "2"}, HELD, {"2": {"params": ["S11"]}}, 1
     )
 
+    assert outcome is not None
+    tabs, config = outcome
     assert tabs == {"ids": ["1"], "active": "1"}
     assert "2" not in config, "a closed comparison must not leave its settings"
 
 
 def test_closing_one_that_is_not_open_keeps_your_place() -> None:
-    tabs, _ = next_comparisons({"kind": "cmp-close", "id": "1"}, HELD, {}, 1)
+    outcome = next_comparisons({"kind": "cmp-close", "id": "1"}, HELD, {}, 1)
 
+    assert outcome is not None
+    tabs, _ = outcome
     assert tabs["active"] == "2"
 
 
@@ -271,8 +279,10 @@ def test_the_last_comparison_cannot_be_closed() -> None:
 
 
 def test_clicking_a_comparison_opens_it() -> None:
-    tabs, _ = next_comparisons({"kind": "cmp-open", "id": "1"}, HELD, {}, 1)
+    outcome = next_comparisons({"kind": "cmp-open", "id": "1"}, HELD, {}, 1)
 
+    assert outcome is not None
+    tabs, _ = outcome
     assert tabs["active"] == "1"
 
 
@@ -437,7 +447,7 @@ def test_every_parameter_is_offered_on_one_strip() -> None:
     ]
 
     assert set(names[:4]) == {"S11", "S12", "S21", "S22"}, "the matrix, row by row"
-    assert grid.className == "paramblock"
+    assert grid.className == "paramblock"  # type: ignore[attr-defined]
     strip, readback = grid.children
     assert strip.className == "params"
     # The line under the matrix is empty at build time and filled by callback,
@@ -630,7 +640,7 @@ def test_the_layout_is_serialisable() -> None:
     """Dash sends the layout to the browser as JSON; anything else is a 500."""
     from dash._utils import to_json
 
-    assert json.loads(to_json(layout()))
+    assert json.loads(to_json(layout()))  # type: ignore[no-untyped-call]
 
 
 # ------------------------------------- a button that merely appeared is not a click
@@ -871,6 +881,7 @@ def test_the_calculator_starts_settled_from_the_file() -> None:
     """Functional before anything is typed: delay read, length computed."""
     network = load_network(LOSSY)
     measured = state.path_delay_s(network)
+    assert measured is not None
     assert measured == pytest.approx(63.3e-12, rel=0.01)
 
     settled = state.solve_geometry(

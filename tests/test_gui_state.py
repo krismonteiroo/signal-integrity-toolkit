@@ -579,8 +579,9 @@ def test_every_button_on_the_page_is_wired_to_something() -> None:
     def buttons(node: object) -> list[str]:
         """Return the id of every Button reachable from this node."""
         found = []
-        if type(node).__name__ == "Button" and isinstance(getattr(node, "id", None), str):
-            found.append(str(node.id))
+        marker = getattr(node, "id", None)
+        if type(node).__name__ == "Button" and isinstance(marker, str):
+            found.append(marker)
         children = getattr(node, "children", None)
         for child in children if isinstance(children, list) else [children]:
             if child is not None and not isinstance(child, str):
