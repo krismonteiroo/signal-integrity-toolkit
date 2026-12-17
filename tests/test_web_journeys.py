@@ -1328,34 +1328,46 @@ def test_clearing_the_cache_frees_it_and_says_so(page: Page) -> None:
     assert errors_on(page) == []
 
 
-def test_a_file_being_read_says_so_while_it_is_being_read(page: Page) -> None:
+def test_a_file_being_read_says_so_while_it_is_being_read(page: Page, tmp_path: Path) -> None:
     """Reported: a large file loads in silence and may as well have hung.
 
-    Sampled rather than looked at once, because a bar that only exists after
-    the work is over would pass a check taken at the end and help nobody.
+    Read on a file big enough to take time. The shipped datasets land in
+    well under a tenth of a second on a fast machine, and a test that
+    samples for a bar during that window is testing the sampler - it passed
+    here and failed on CI for exactly that reason. A twenty-port with eight
+    hundred points is nearly three megabytes of text - the size of file the
+    bar exists for in the first place.
 
     The bar is deliberately indeterminate. dcc.Upload hands everything over
     at once and reports nothing on the way, and the parse is a single call
     into scikit-rf, so there is no percentage to show - a drawn one would be
     an animation pretending to be a measurement.
     """
+    import numpy as np
+    import skrf
+
+    hz = np.linspace(1e8, 20e9, 800, dtype=np.float64)
+    ports = 20
+    s = np.zeros((hz.size, ports, ports), dtype=np.complex128)
+    for k in range(ports):
+        s[:, k, k] = 0.05
+    for k in range(ports - 1):
+        s[:, k, k + 1] = s[:, k + 1, k] = 0.7
+    skrf.Network(frequency=skrf.Frequency.from_f(hz, unit="Hz"), s=s, z0=50).write_touchstone(
+        "slowfile", dir=str(tmp_path), form="ri"
+    )
+    staged = tmp_path / "slowfile.s20p"
+    assert staged.stat().st_size > 2_000_000, "big enough for the read to be visible"
+
     assert not page.locator("#loading-row").is_visible(), "nothing is being read yet"
 
-    page.locator("#upload input[type=file]").set_input_files(
-        str(Path(__file__).resolve().parents[1] / "data/synthetic/coupled_pair_30mm.s4p")
-    )
+    page.locator("#upload input[type=file]").set_input_files(str(staged))
 
-    said = ""
-    for _ in range(60):
-        if page.locator("#loading-row").is_visible():
-            said = page.locator("#loading-row").inner_text()
-            break
-        page.wait_for_timeout(50)
+    # Playwright polls far tighter than a hand-rolled loop can.
+    page.wait_for_selector("#loading-row", state="visible", timeout=30_000)
+    said = page.locator("#loading-row").inner_text()
+    assert "slowfile" in said, "the bar names the file it is reading"
 
-    assert said, "the bar never appeared while the file was being read"
-    assert "coupled_pair_30mm" in said, "and it names the file it is reading"
-
-    page.wait_for_selector("#file-list >> text=coupled_pair_30mm", timeout=60_000)
-    page.wait_for_timeout(2000)
-    assert not page.locator("#loading-row").is_visible(), "and it goes away afterwards"
+    page.wait_for_selector("#file-list >> text=slowfile", timeout=120_000)
+    page.wait_for_selector("#loading-row", state="hidden", timeout=30_000)
     assert errors_on(page) == []
