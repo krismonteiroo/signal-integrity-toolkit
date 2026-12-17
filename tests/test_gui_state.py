@@ -358,6 +358,7 @@ def test_comparing_a_mixed_mode_parameter_is_declined_with_guidance() -> None:
 # ----------------------------------------------- the launcher's first run
 
 
+@pytest.mark.gui
 def test_the_launcher_offers_a_port_and_a_browser_switch() -> None:
     """The whole launcher now. Dash has no first-run prompt to disarm.
 
@@ -387,6 +388,7 @@ def test_the_launcher_offers_a_port_and_a_browser_switch() -> None:
     assert argparse  # the launcher parses its own arguments
 
 
+@pytest.mark.gui
 def test_debug_runs_the_checks_without_pretending_to_reload() -> None:
     """--debug is the checks, and nothing here claims otherwise.
 
@@ -410,6 +412,7 @@ def test_debug_runs_the_checks_without_pretending_to_reload() -> None:
     assert quiet["dev_tools_ui"] is False, "the menu is a separate wish"
 
 
+@pytest.mark.gui
 def test_the_debug_menu_is_still_reachable_when_it_is_asked_for() -> None:
     """A callback that misbehaves is exactly when the menu earns its place."""
     from unittest.mock import patch
@@ -424,6 +427,7 @@ def test_the_debug_menu_is_still_reachable_when_it_is_asked_for() -> None:
     assert asked["dev_tools_ui"] is True
 
 
+@pytest.mark.gui
 def test_a_plain_run_reloads_nothing_and_shows_nothing() -> None:
     """The way the tool is actually used: no reloader, no menu."""
     from unittest.mock import patch
@@ -502,6 +506,7 @@ def test_every_capped_offer_still_computes() -> None:
         assert traces[0].values.shape[0] == 20
 
 
+@pytest.mark.gui
 def test_no_two_callbacks_claim_the_same_output() -> None:
     """Dash refuses the whole page over this, and only when it is checked.
 
@@ -546,6 +551,7 @@ def test_no_two_callbacks_claim_the_same_output() -> None:
     assert not clashes, f"two callbacks write the same property: {clashes}"
 
 
+@pytest.mark.gui
 def test_every_button_on_the_page_is_wired_to_something() -> None:
     """A button with no callback behind it is furniture, and looks like a tool.
 

@@ -483,7 +483,10 @@ def test_a_summary_written_to_json_stays_english() -> None:
     default path is not merely untested but actually separate.
     """
     # A sweep that steps unevenly is the simplest way to earn a note.
-    hz = np.concatenate([np.arange(1, 51) * 50e6, np.arange(26, 51) * 200e6])
+    # Spelled out: newer numpy infers floating[Any] here, and the readers
+    # take float64. CI runs a newer numpy than this machine, which is how
+    # the difference surfaced.
+    hz = np.concatenate([np.arange(1, 51) * 50e6, np.arange(26, 51) * 200e6], dtype=np.float64)
     uneven = NetworkFile(
         uniform_line_network(hz, length_m=0.01, eps_eff=3.6),
         Path("uneven.s2p"),

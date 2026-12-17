@@ -244,7 +244,10 @@ def test_an_unknown_gate_mode_is_refused() -> None:
 
 
 def test_a_non_uniform_sweep_is_refused() -> None:
-    hz = np.concatenate([np.arange(1, 51) * 50e6, np.arange(26, 51) * 200e6])
+    # Spelled out: newer numpy infers floating[Any] here, and the readers
+    # take float64. CI runs a newer numpy than this machine, which is how
+    # the difference surfaced.
+    hz = np.concatenate([np.arange(1, 51) * 50e6, np.arange(26, 51) * 200e6], dtype=np.float64)
     network = stepped_line_network(hz, [(75.0, 0.02)], eps_eff=EPS_EFF)
 
     with pytest.raises(AnalysisError, match="non-uniform"):
