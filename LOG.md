@@ -4,6 +4,63 @@ Session continuation log. Newest entries at the top.
 
 ---
 
+## 2026-12-17 (late) — Published, and then made worth looking at
+
+**Status:** CI green on three jobs. Public at
+`github.com/krismonteiroo/signal-integrity-toolkit`.
+
+**Published, and CI ran for the first time.** Five runs to green, and every
+failure was information rather than noise. Two were real: newer numpy on the
+runner infers `floating[Any]` where the readers take `float64`, and the job
+that proves the library works *without* the GUI extra had never passed -
+six tests reached for Dash without being marked, so that property had been
+assumed for forty-two commits rather than checked. Two were my own tests
+waiting on a stopwatch instead of on a fact; both now wait for the thing
+they assert about. The first run also found that I had spent the whole
+session running `mypy --strict src` while CI runs bare `mypy`, which checks
+`tests` too - eleven unchecked errors, all mine.
+
+The repository went private while that was sorted and public again once it
+was green, which is what Kris asked for and the right way round: a public
+badge should not be red while somebody fixes it.
+
+**Then the interface.** Kris called the title bad, and it was: a list of
+feature names that had already gone stale - it never mentioned TDR. Titles
+made of feature lists always do. It reads
+"Read a Touchstone file the way an engineer would" now, which is the
+README's voice and shorter than what it replaced.
+
+Measured before touching the layout: **the chart began 664 px down the
+page**, and on a 1440x900 laptop half of it sat below the fold. The
+geometry calculator was 198 px of that, and it is a secondary tool. Folded
+shut it is one line that still carries the measured delay - the number most
+visits want from it - and the chart now begins at 500 px. Nothing was
+removed; one click opens it.
+
+The accent moved from blue to a dark, desaturated oxblood at Kris's
+request. Two things had to be chased: `--bad` was pulled a hue away and
+kept saturated so a failure never reads as "merely selected", and the band
+slider stayed purple because Dash 4.5.2 calls its parts `dash-slider-*`
+while the override had guessed the older `rc-slider-*` names - read off the
+running page in the end, not guessed.
+
+**The address has a name.** `http://si-toolkit.localhost:8501`. Browsers
+resolve anything under `.localhost` to loopback themselves, with no hosts
+file and no administrator; the server still binds 127.0.0.1. The first
+check said it did not work because it asked the Windows resolver instead of
+a browser - the wrong question, answered correctly. Port 8501 is a fossil
+of the Streamlit era and stays, because changing it breaks every open tab
+for no gain.
+
+**Six journeys had to learn to open the fold** before reaching for fields
+inside it, which is what a person does anyway and now also proves the fold
+opens.
+
+**Still open.** `gui/app.py` is still near three thousand lines and is the
+next thing to split.
+
+---
+
 ## 2026-12-17 — Saving analyses, and the test gap that hid a dead page
 
 **Status:** Ruff, format and mypy --strict clean across 37 source files.

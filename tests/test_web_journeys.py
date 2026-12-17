@@ -165,6 +165,21 @@ def visible_pane(page: Page) -> Locator:
     return page.locator("#analyze-pane:visible, #compare-pane:visible")
 
 
+def open_geometry(page: Page) -> None:
+    """Unfold the geometry calculator, the way a person reaches for it.
+
+    It ships folded: measured first, it was 198 px of the 664 px standing
+    between the top of the page and the chart, and on a 1440x900 laptop
+    that put half the chart below the fold. Folding removed nothing, so the
+    tests open it rather than reach into something nobody can see.
+    """
+    card = visible_pane(page).locator("details.foldcard").first
+    if card.get_attribute("open") is None:
+        card.locator("summary").first.click()
+        page.wait_for_timeout(300)
+    page.wait_for_selector("#geo-eps", state="visible", timeout=30_000)
+
+
 def toggle(page: Page, name: str) -> None:
     """Tick the matrix cell for one parameter, in the tab on screen.
 
@@ -654,6 +669,7 @@ def test_interpolating_files_on_different_axes_resamples_them(page: Page) -> Non
 def test_the_calculator_arrives_already_showing_a_length(page: Page) -> None:
     """Functional before anything is typed: delay measured, length computed."""
     open_sample(page, "line_lossy_10mm")
+    open_geometry(page)
     page.wait_for_selector("#geo-length", timeout=30_000)
 
     assert "63.3 ps" in page.locator("#geo-measured").inner_text()
@@ -666,6 +682,7 @@ def test_the_calculator_arrives_already_showing_a_length(page: Page) -> None:
 
 def test_editing_the_permittivity_updates_the_length(page: Page) -> None:
     open_sample(page, "line_lossy_10mm")
+    open_geometry(page)
     page.wait_for_selector("#geo-eps", timeout=30_000)
 
     page.fill("#geo-eps", "3.6")
@@ -678,6 +695,7 @@ def test_editing_the_permittivity_updates_the_length(page: Page) -> None:
 
 def test_editing_the_length_updates_the_permittivity(page: Page) -> None:
     open_sample(page, "line_lossy_10mm")
+    open_geometry(page)
     page.wait_for_selector("#geo-length", timeout=30_000)
 
     page.fill("#geo-length", "10")
@@ -696,6 +714,7 @@ def test_pinning_the_length_makes_the_delay_editable(page: Page) -> None:
     100 ps over 9.489 mm is (c*t/l)^2 = 9.98.
     """
     open_sample(page, "line_lossy_10mm")
+    open_geometry(page)
     page.wait_for_selector("#geo-delay", timeout=30_000)
     assert page.locator("#geo-delay").is_disabled()
 
@@ -715,8 +734,13 @@ def test_pinning_the_length_makes_the_delay_editable(page: Page) -> None:
 
 
 def test_the_formula_is_on_the_card(page: Page) -> None:
-    """Asked for: the mathematical relation shown at the end."""
+    """Asked for: the mathematical relation shown at the end.
+
+    Inside the fold with the rest of the calculator, so this opens it the
+    way a person would rather than reaching into something nobody can see.
+    """
     open_sample(page, "line_lossy_10mm")
+    open_geometry(page)
     page.wait_for_selector(".formula", timeout=30_000)
 
     shown = page.locator(".formula").inner_text()
@@ -1292,6 +1316,7 @@ def test_a_restored_analysis_brings_back_its_permittivity(page: Page) -> None:
     and in the right-looking units.
     """
     open_sample(page, SAMPLE_A)
+    open_geometry(page)
     page.wait_for_timeout(1500)
 
     page.fill("#geo-eps", "9")

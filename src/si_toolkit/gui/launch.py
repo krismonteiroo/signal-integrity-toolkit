@@ -14,7 +14,17 @@ import webbrowser
 
 __all__ = ["main"]
 
+#: 8501 is a fossil: it was Streamlit's default, and the port outlived the
+#: framework. Kept because changing it breaks every bookmark and tab anyone
+#: has open, which is a worse trade than an odd number.
 DEFAULT_PORT = 8501
+
+#: Browsers resolve anything under .localhost to the loopback address
+#: themselves, per RFC 6761 - no hosts file, no administrator, nothing to
+#: install. The server still binds 127.0.0.1 and nothing is reachable from
+#: outside the machine; this only changes the name in the address bar from
+#: a number nobody remembers to the name of the tool.
+PRETTY_HOST = "si-toolkit.localhost"
 
 #: Set once by the process that starts the server, and inherited by every
 #: process the reloader spawns after it. The session rotation must happen on
@@ -49,11 +59,16 @@ def main(argv: list[str] | None = None) -> int:
 
     app = build_app()
     os.environ[_STARTED] = "1"
-    url = f"http://localhost:{args.port}"
+    url = f"http://{PRETTY_HOST}:{args.port}"
+    plain = f"http://localhost:{args.port}"
     if not args.no_browser and not args.debug:
         webbrowser.open(url)
 
     print(f"Signal Integrity Toolkit: {url}")
+    # Printed as well, because a browser that does not know the convention
+    # would simply fail to find the pretty one, and an address that works
+    # everywhere should never be more than a line away.
+    print(f"                      or: {plain}")
     app.run(
         host="127.0.0.1",
         port=args.port,

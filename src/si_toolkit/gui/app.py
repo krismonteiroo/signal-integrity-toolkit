@@ -2081,7 +2081,7 @@ def _geometry_variable(
     )
 
 
-def _geometry_card(network: NetworkFile, language: Language, eps: float | None = None) -> html.Div:
+def _geometry_card(network: NetworkFile, language: Language, eps: float | None = None) -> Any:
     """Return the delay-permittivity-length calculator, seeded from the file.
 
     One relation, three variables, one pin: the pinned variable is held
@@ -2114,64 +2114,83 @@ def _geometry_card(network: NetworkFile, language: Language, eps: float | None =
     )
     pin_title = translate("geometry.pin", language)
 
-    return html.Div(
-        className="card",
+    # Folded shut by default. Measured before deciding: the chart used to
+    # begin 664 px down the page and this card was 198 px of it, so on a
+    # 1440x900 laptop half the chart sat below the fold. The calculator is
+    # a secondary tool, and the heading still carries the measured delay -
+    # the number most visits want from it - so folding costs one click and
+    # removes nothing.
+    return html.Details(
+        className="foldcard",
         children=[
-            html.H3(translate("geometry.heading", language)),
-            html.Div(
-                translate(
-                    "geometry.measured",
-                    language,
-                    path="S21",
-                    delay=f"{measured * 1e12:.1f}",
-                ),
-                id="geo-measured",
-                className="hint",
-                style={"marginBottom": "6px"},
+            html.Summary(
+                [
+                    translate("geometry.heading", language),
+                    html.Span(
+                        translate(
+                            "geometry.measured",
+                            language,
+                            path="S21",
+                            delay=f"{measured * 1e12:.1f}",
+                        ),
+                        id="geo-measured",
+                        className="foldnote",
+                    ),
+                ]
             ),
             dcc.Store(id="geo-fixed", data="delay"),
             html.Div(
-                className="toolrow",
+                className="foldbody",
                 children=[
-                    _geometry_variable(
-                        "delay",
-                        translate("geometry.delay_field", language),
-                        settled.delay_ps,
-                        fixed=True,
-                        pin_title=pin_title,
-                        minimum=0,
-                        width="120px",
-                    ),
-                    _geometry_variable(
-                        "eps",
-                        translate("geometry.eps", language),
-                        settled.eps_eff,
-                        fixed=False,
-                        pin_title=pin_title,
-                        minimum=1.0,
-                        width="110px",
-                    ),
-                    _geometry_variable(
-                        "length",
-                        translate("geometry.length", language),
-                        settled.length_mm,
-                        fixed=False,
-                        pin_title=pin_title,
-                        minimum=0,
-                        width="130px",
+                    html.Div(
+                        className="toolrow",
+                        children=[
+                            _geometry_variable(
+                                "delay",
+                                translate("geometry.delay_field", language),
+                                settled.delay_ps,
+                                fixed=True,
+                                pin_title=pin_title,
+                                minimum=0,
+                                width="120px",
+                            ),
+                            _geometry_variable(
+                                "eps",
+                                translate("geometry.eps", language),
+                                settled.eps_eff,
+                                fixed=False,
+                                pin_title=pin_title,
+                                minimum=1.0,
+                                width="110px",
+                            ),
+                            _geometry_variable(
+                                "length",
+                                translate("geometry.length", language),
+                                settled.length_mm,
+                                fixed=False,
+                                pin_title=pin_title,
+                                minimum=0,
+                                width="130px",
+                            ),
+                            html.Div(
+                                translate("geometry.relation", language),
+                                className="hint",
+                                style={"flex": "1", "minWidth": "220px"},
+                            ),
+                        ],
                     ),
                     html.Div(
-                        translate("geometry.relation", language),
-                        className="hint",
-                        style={"flex": "1", "minWidth": "220px"},
+                        [
+                            "\u2113 = c \u00b7 \u03c4",
+                            html.Sub("g"),
+                            " / \u221a\u03b5",
+                            html.Sub("eff"),
+                        ],
+                        className="formula",
                     ),
+                    html.Div(translate("geometry.assumption", language), className="hint"),
                 ],
             ),
-            html.Div(
-                ["\u2113 = c \u00b7 \u03c4", html.Sub("g"), " / \u221a\u03b5", html.Sub("eff")],
-                className="formula",
-            ),
-            html.Div(translate("geometry.assumption", language), className="hint"),
         ],
     )
 

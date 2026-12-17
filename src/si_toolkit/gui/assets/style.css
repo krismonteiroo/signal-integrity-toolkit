@@ -18,10 +18,18 @@
   --line-soft: #eef2f6;
   --paper: #ffffff;
   --panel: #f6f8fa;
-  --accent: #0b5fa5;
-  --accent-soft: #e8f1fa;
-  --warn: #b26a00;
-  --bad: #c02828;
+  /* Oxblood rather than blue. Dark and desaturated on purpose: an accent
+   * on an instrument marks what is selected, and anything brighter starts
+   * competing with the data for attention.
+   *
+   * --bad stays a hue away from it, and much more saturated, so a failure
+   * never reads as "merely selected". That separation is the reason the
+   * accent is this dark. */
+  --accent: #8c2f32;
+  --accent-soft: #f8eded;
+  --accent-deep: #6b2225;
+  --warn: #9a6100;
+  --bad: #c62828;
   --good: #1f7a3f;
   --radius: 6px;
   --bar: 46px;
@@ -1080,4 +1088,89 @@ table.smatrix input[type="checkbox"] {
 .loadingnote {
   font-size: 11px;
   color: var(--ink-faint);
+}
+
+/* Dash paints its own controls purple, which is why the band slider and the
+ * radio buttons stayed that colour while everything else followed the
+ * accent. The class names are read off the running page rather than guessed
+ * - this version calls them dash-slider-*, and an earlier guess at the old
+ * rc-slider-* names styled nothing at all and looked like it had worked. */
+.dash-slider-range,
+.dash-slider-thumb {
+  background-color: var(--accent) !important;
+}
+
+.dash-slider-thumb {
+  border-color: var(--paper) !important;
+  box-shadow: 0 0 0 1px var(--accent) !important;
+}
+
+.dash-slider-track {
+  background-color: var(--line) !important;
+}
+
+/* Every tick and dot on the page, rather than the handful of selectors that
+ * happened to be listed. Dash sets its own accent-color on the controls it
+ * renders, so this has to reach them all. */
+input[type="radio"],
+input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+/* The geometry calculator folds away.
+ *
+ * Measured before changing it: the chart began 664 px down the page, and
+ * this card was 198 px of that - so on a 1440x900 laptop half the chart,
+ * the thing the page exists to show, sat below the fold. It is a secondary
+ * tool: useful, not looked at every time. Folded shut it costs a heading,
+ * and one click re-opens it with nothing removed. */
+details.foldcard {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  margin-bottom: 12px;
+}
+
+details.foldcard > summary {
+  cursor: pointer;
+  padding: 8px 12px;
+  font-weight: 650;
+  font-size: 13px;
+  color: var(--ink);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+details.foldcard > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.foldcard > summary::before {
+  content: "▸";
+  color: var(--ink-faint);
+  font-size: 11px;
+}
+
+details.foldcard[open] > summary::before {
+  content: "▾";
+}
+
+details.foldcard > summary:hover {
+  background: var(--panel);
+  border-radius: var(--radius);
+}
+
+/* The card's own padding lives on the body now, not on the card. */
+details.foldcard .foldbody {
+  padding: 0 12px 12px;
+}
+
+/* A summary that carries the measured delay, so the fold still answers the
+ * question it is folded over without being opened. */
+.foldnote {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--ink-soft);
 }

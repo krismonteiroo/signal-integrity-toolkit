@@ -72,9 +72,12 @@ _TEXT: dict[str, dict[Language, str]] = {
         "barra lateral para começar.",
     },
     "app.version": {"en": "version {version}", "pt": "versão {version}"},
+    # A sentence rather than a list of features. The list it replaced had
+    # already gone stale - it never mentioned TDR - which is what a title
+    # made of feature names always does.
     "app.tagline": {
-        "en": "Touchstone analysis - S-parameters, loss, group delay, mixed-mode",
-        "pt": "Análise de Touchstone - parâmetros S, perdas, group delay, mixed-mode",
+        "en": "Read a Touchstone file the way an engineer would",
+        "pt": "Leia um arquivo Touchstone como um engenheiro leria",
     },
     "app.refresh": {"en": "Refresh", "pt": "Atualizar"},
     "app.refresh_help": {
