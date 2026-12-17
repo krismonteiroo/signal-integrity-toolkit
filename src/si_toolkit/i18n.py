@@ -167,6 +167,15 @@ _TEXT: dict[str, dict[Language, str]] = {
     "control.reflection": {"en": "Reflection", "pt": "Reflexão"},
     "control.transmission": {"en": "Transmission", "pt": "Transmissão"},
     "control.mixed_mode": {"en": "Mixed-mode", "pt": "Mixed-mode"},
+    "sidebar.loading_one": {"en": "Reading {name}", "pt": "Lendo {name}"},
+    "sidebar.loading_many": {
+        "en": "Reading {count} files: {name}",
+        "pt": "Lendo {count} arquivos: {name}",
+    },
+    "sidebar.loading_note": {
+        "en": "Large files take a few seconds to parse.",
+        "pt": "Arquivos grandes levam alguns segundos para serem lidos.",
+    },
     "saved.heading": {"en": "Analyses", "pt": "Análises"},
     "saved.name": {"en": "Name this analysis", "pt": "Nomeie esta análise"},
     "saved.save": {"en": "Save", "pt": "Salvar"},

@@ -73,6 +73,41 @@ of that number is worse than none: at 4 instead of 9 every length and every
 TDR distance is out by a factor of 1.5, quietly and in the right-looking
 units.
 
+**A reading bar, and where the time actually goes.** Kris could not tell a
+slow load from a hung one. Measured first, on the forty-port: the browser
+reads it in 0.03 s, it lands in the file list after 1.8 s, and the chart
+takes another 4.4 s. The long half was never the loading.
+
+So both halves are covered. The bar sits above the file list and is drawn by
+a callback that runs *in the browser*, because the names are known
+immediately while getting the bytes parsed is the part that takes the
+second - a server callback could not paint anything until the silence was
+already over. The chart area shows its own indicator for the longer stretch.
+
+The bar is indeterminate and stays that way. dcc.Upload hands everything
+over at once and reports nothing on the way, and the parse is a single call
+into scikit-rf: there is no percentage to read, so drawing one would be an
+animation pretending to be a measurement. Its test samples every 50 ms
+during the read rather than looking once at the end, because a bar that
+only existed afterwards would pass that check and help nobody.
+
+**Three faults Kris found, all the same shape.** A duplicate callback output
+that killed the page, a permittivity that restored two times in three, and a
+Clear-cache button with no callback behind it at all - each one a thing
+visible on screen that no test ever exercised. The guards added for them
+look at the whole page rather than at what was just written:
+`test_no_two_callbacks_claim_the_same_output` and
+`test_every_button_on_the_page_is_wired_to_something`. The cache line had a
+second fault behind the first: it was only built at page load, so it read
+0 B after an upload and made a working button look dead.
+
+**--debug does not reload, measured three ways.** Dash's hot reload replaces
+Flask's reloader with one that refreshes the browser and re-serves assets
+but never re-imports Python; neither it, nor `dev_tools_props_check`, nor
+`use_reloader=True` picked up a changed callback. The flag's help now says
+what it does - run Dash's checks - and a changed callback needs the server
+started again.
+
 **Still open.** CI has never executed. The README has no screenshots. Nothing
 is published and no remote exists. Closing the *last* open file still raises
 one Dash notice - the pane is torn down while the chart callback is woken by

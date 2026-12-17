@@ -387,12 +387,14 @@ def test_the_launcher_offers_a_port_and_a_browser_switch() -> None:
     assert argparse  # the launcher parses its own arguments
 
 
-def test_reloading_on_save_does_not_drag_in_the_debug_menu() -> None:
-    """Two different wishes, and only one of them is wanted while working.
+def test_debug_runs_the_checks_without_pretending_to_reload() -> None:
+    """--debug is the checks, and nothing here claims otherwise.
 
-    Dash's debug menu floats over the corner of the page and its first
-    panel advertises a Plotly subscription, so --debug reloads quietly and
-    --devtools is what brings the menu back.
+    Three ways of asking for a reload were measured against a real server
+    and a real edit, and none picked up a changed callback: Dash's hot
+    reload replaces Flask's reloader with one that refreshes the browser
+    and re-serves assets but never re-imports Python. A flag whose help
+    promises something it cannot do is worse than no flag.
     """
     from unittest.mock import patch
 
@@ -402,9 +404,10 @@ def test_reloading_on_save_does_not_drag_in_the_debug_menu() -> None:
         launch.main(["--no-browser", "--debug"])
 
     quiet = build.return_value.run.call_args.kwargs
-    assert quiet["debug"] is True
-    assert quiet["dev_tools_hot_reload"] is True
-    assert quiet["dev_tools_ui"] is False, "the menu is not part of the wish"
+    assert quiet["debug"] is True, "the duplicate-callback check runs"
+    assert quiet["use_reloader"] is False
+    assert quiet["dev_tools_hot_reload"] is False
+    assert quiet["dev_tools_ui"] is False, "the menu is a separate wish"
 
 
 def test_the_debug_menu_is_still_reachable_when_it_is_asked_for() -> None:
@@ -541,3 +544,49 @@ def test_no_two_callbacks_claim_the_same_output() -> None:
     clashes = {spec: count for spec, count in claimed.items() if count > 1}
 
     assert not clashes, f"two callbacks write the same property: {clashes}"
+
+
+def test_every_button_on_the_page_is_wired_to_something() -> None:
+    """A button with no callback behind it is furniture, and looks like a tool.
+
+    The Clear-cache button shipped like that: it rendered, it had a label,
+    it took the click and did nothing at all. Nothing caught it because
+    nothing was looking - so this looks, at every button that lives in the
+    permanent layout, for its id among the inputs Dash will actually fire
+    on.
+    """
+    import os
+
+    from si_toolkit.gui.app import build_app, layout
+
+    before = os.environ.get("SI_TOOLKIT_HOME")
+    os.environ["SI_TOOLKIT_HOME"] = str(Path(__file__).resolve().parent / "_scratch_home")
+    try:
+        app = build_app()
+    finally:
+        if before is None:
+            os.environ.pop("SI_TOOLKIT_HOME", None)
+        else:
+            os.environ["SI_TOOLKIT_HOME"] = before
+
+    listened: set[str] = set()
+    for entry in app._callback_list:
+        for spec in entry.get("inputs", []):
+            found = spec.get("id")
+            if isinstance(found, str):
+                listened.add(found)
+
+    def buttons(node: object) -> list[str]:
+        """Return the id of every Button reachable from this node."""
+        found = []
+        if type(node).__name__ == "Button" and isinstance(getattr(node, "id", None), str):
+            found.append(str(node.id))
+        children = getattr(node, "children", None)
+        for child in children if isinstance(children, list) else [children]:
+            if child is not None and not isinstance(child, str):
+                found.extend(buttons(child))
+        return found
+
+    dead = sorted(set(buttons(layout())) - listened)
+
+    assert not dead, f"buttons nothing listens to: {dead}"

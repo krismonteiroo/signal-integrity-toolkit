@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -394,6 +395,26 @@ def layout(resume: dict[str, Any] | None = None) -> html.Div:
                                 ],
                             ),
                             dcc.Store(id="files-open", data=True),
+                            # Above the list, hidden until something is
+                            # actually being read. The bar is deliberately
+                            # indeterminate: dcc.Upload reports nothing
+                            # until it has everything, and the parse is one
+                            # atomic call, so a percentage here would be an
+                            # animation rather than a measurement.
+                            html.Div(
+                                id="loading-row",
+                                className="loadingrow",
+                                style=HIDDEN,
+                                children=[
+                                    html.Div(
+                                        className="loadbar",
+                                        children=html.Div(className="loadbarfill"),
+                                    ),
+                                    html.Div(id="loading-what", className="loadingwhat"),
+                                    html.Div(id="loading-note", className="loadingnote"),
+                                ],
+                            ),
+                            dcc.Store(id="loading-words", data={}),
                             html.Div(id="file-list"),
                             html.H2(id="lbl-saved"),
                             html.Div(
@@ -592,6 +613,8 @@ def register(app: dash.Dash) -> None:
         Output("lbl-height", "children"),
         Output("lbl-width", "children"),
         Output("lbl-help", "children"),
+        Output("loading-words", "data"),
+        Output("loading-note", "children"),
         Output("lbl-saved", "children"),
         Output("save-name", "placeholder"),
         Output("save-now", "children"),
@@ -616,6 +639,11 @@ def register(app: dash.Dash) -> None:
             translate("sidebar.height", code),
             translate("sidebar.width", code),
             translate("sidebar.help", code),
+            {
+                "one": translate("sidebar.loading_one", code, name="{name}"),
+                "many": translate("sidebar.loading_many", code, count="{count}", name="{name}"),
+            },
+            translate("sidebar.loading_note", code),
             translate("saved.heading", code),
             translate("saved.name", code),
             translate("saved.save", code),
@@ -665,6 +693,46 @@ def register(app: dash.Dash) -> None:
     )
     def _show_files(shown: Any) -> dict[str, str]:
         return {} if shown else HIDDEN
+
+    # Runs in the browser, which is the whole point: the names are known the
+    # moment the files are read (0.03 s for three and a half megabytes) while
+    # getting them to the server and parsed takes nearly two seconds. A
+    # server callback could not paint anything until that was over, which is
+    # exactly the silence being complained about.
+    app.clientside_callback(  # type: ignore[no-untyped-call]
+        """
+        function (names, words) {
+            const hidden = {display: "none"};
+            if (!names || !names.length) { return [hidden, ""]; }
+            const first = names[0];
+            const text = names.length === 1
+                ? String((words && words.one) || "{name}").replace("{name}", first)
+                : String((words && words.many) || "{count}: {name}")
+                    .replace("{count}", names.length)
+                    .replace("{name}", names.join(", "));
+            return [{}, text];
+        }
+        """,
+        Output("loading-row", "style"),
+        Output("loading-what", "children"),
+        Input("upload", "filename"),
+        State("loading-words", "data"),
+        prevent_initial_call=True,
+    )
+
+    @app.callback(
+        Output("loading-row", "style", allow_duplicate=True),
+        Input("open-files", "data"),
+        prevent_initial_call=True,
+    )
+    def _done_loading(_keys: Any) -> dict[str, str]:
+        """Put the bar away once the files are open.
+
+        Keyed on the open-file list rather than on the upload finishing,
+        because that list changing is the thing the person was waiting to
+        see.
+        """
+        return HIDDEN
 
     @app.callback(
         Output("file-list", "children"),
@@ -1215,7 +1283,16 @@ def _analyze_page(
             ),
             html.Div(_geometry_card(first, language, seed.get("eps")), id="geo-card"),
             _tdr_settings(first, language, dict(seed.get("tdr") or {})),
-            html.Div(id="analyze-body"),
+            dcc.Loading(
+                # Measured: a forty-port lands in the file list in
+                # 1.8 s and takes another 4.4 s to become a chart.
+                # The reading bar covers the first stretch; this
+                # covers the longer one, which is the one that felt
+                # like the application had hung.
+                type="default",
+                delay_show=300,
+                children=html.Div(id="analyze-body"),
+            ),
         ]
     )
 
@@ -1282,9 +1359,14 @@ def _register_saving(app: dash.Dash) -> None:
         Output("clear-cache", "children"),
         Input("saved-at", "data"),
         Input("language", "data"),
+        # Opening a file is what *grows* the cache, so it is what the size
+        # beside the Clear button has to follow. Without this the line
+        # reported whatever was there when the page was built and never
+        # moved, which made a working Clear button look like a dead one.
+        Input("open-files", "data"),
     )
-    def _list_saved(_bump: Any, language: Any) -> Any:
-        """Rebuild the list whenever any of the three things that change it did."""
+    def _list_saved(_bump: Any, language: Any, _keys: Any) -> Any:
+        """Rebuild the list and the cache line whenever something changed them."""
         code = _language(language)
         return (
             views.saved_rows(list(saved.saved_list()), code),
@@ -1350,6 +1432,25 @@ def _register_saving(app: dash.Dash) -> None:
         return int(bump or 0) + 1, views.message(
             translate("saved.stored", code, name=wanted), "note"
         )
+
+    @app.callback(
+        Output("cache-line", "children", allow_duplicate=True),
+        Input("clear-cache", "n_clicks"),
+        State("language", "data"),
+        prevent_initial_call=True,
+    )
+    def _clear_cache(_clicks: Any, language: Any) -> Any:
+        """Throw away the cached measurements, saying what that freed.
+
+        The saved analyses are left alone. They name their files by digest,
+        so one whose bytes have gone now opens with the rest of its files
+        and says which it could not find - the same answer as a cache that
+        trimmed itself, and a better one than refusing to open.
+        """
+        if not _clicks_behind():
+            raise dash.exceptions.PreventUpdate
+        freed = saved.forget_cache()
+        return translate("saved.cache_cleared", _language(language), size=_human_size(freed))
 
     @app.callback(
         Output("saved-at", "data", allow_duplicate=True),
@@ -2526,7 +2627,16 @@ def _compare_page(
                 className="field",
             ),
             dcc.Store(id="cmp-defaults", data={"params": params}),
-            html.Div(id="cmp-body"),
+            dcc.Loading(
+                # Measured: a forty-port lands in the file list in
+                # 1.8 s and takes another 4.4 s to become a chart.
+                # The reading bar covers the first stretch; this
+                # covers the longer one, which is the one that felt
+                # like the application had hung.
+                type="default",
+                delay_show=300,
+                children=html.Div(id="cmp-body"),
+            ),
         ]
     )
 
@@ -2852,7 +2962,11 @@ def build_app() -> dash.Dash:
     session's first autosave cannot overwrite the thing somebody opened the
     toolkit to recover.
     """
-    saved.start_session()
+    # Once per real start, not once per code reload: the reloader spawns a
+    # fresh process on every edit, and rotating there would throw away the
+    # session somebody opened the toolkit to recover.
+    if not os.environ.get("SI_TOOLKIT_SESSION_STARTED"):
+        saved.start_session()
     offer = saved.previous()
 
     app = dash.Dash(

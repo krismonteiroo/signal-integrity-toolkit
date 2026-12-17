@@ -1299,3 +1299,62 @@ def test_a_restored_analysis_brings_back_its_permittivity(page: Page) -> None:
     assert page.locator("#geo-eps").input_value() == "9", "the permittivity, not the default"
     assert page.locator("#geo-length").input_value() == length_then, "so the length agrees"
     assert errors_on(page, closing_everything=True) == []
+
+
+def test_clearing_the_cache_frees_it_and_says_so(page: Page) -> None:
+    """It shipped as furniture: a label, a click, and nothing behind it.
+
+    The measured bytes are kept whether or not a session is ever saved, so
+    the button that throws them away is the only control over how much disk
+    this takes - which makes a dead one worse than none.
+    """
+    import re
+
+    page.locator("#upload input[type=file]").set_input_files(
+        str(Path(__file__).resolve().parents[1] / "data/synthetic/coupled_pair_30mm.s4p")
+    )
+    page.wait_for_selector("#file-list >> text=coupled_pair_30mm", timeout=60_000)
+    page.wait_for_timeout(2500)
+
+    before = page.locator("#cache-line").inner_text()
+    assert re.search(r"\d", before), f"something is cached: {before}"
+    assert "0 B" not in before
+
+    page.click("#clear-cache")
+    page.wait_for_timeout(2000)
+
+    assert "Freed" in page.locator("#cache-line").inner_text(), "it says what it freed"
+    assert errors_on(page) == []
+
+
+def test_a_file_being_read_says_so_while_it_is_being_read(page: Page) -> None:
+    """Reported: a large file loads in silence and may as well have hung.
+
+    Sampled rather than looked at once, because a bar that only exists after
+    the work is over would pass a check taken at the end and help nobody.
+
+    The bar is deliberately indeterminate. dcc.Upload hands everything over
+    at once and reports nothing on the way, and the parse is a single call
+    into scikit-rf, so there is no percentage to show - a drawn one would be
+    an animation pretending to be a measurement.
+    """
+    assert not page.locator("#loading-row").is_visible(), "nothing is being read yet"
+
+    page.locator("#upload input[type=file]").set_input_files(
+        str(Path(__file__).resolve().parents[1] / "data/synthetic/coupled_pair_30mm.s4p")
+    )
+
+    said = ""
+    for _ in range(60):
+        if page.locator("#loading-row").is_visible():
+            said = page.locator("#loading-row").inner_text()
+            break
+        page.wait_for_timeout(50)
+
+    assert said, "the bar never appeared while the file was being read"
+    assert "coupled_pair_30mm" in said, "and it names the file it is reading"
+
+    page.wait_for_selector("#file-list >> text=coupled_pair_30mm", timeout=60_000)
+    page.wait_for_timeout(2000)
+    assert not page.locator("#loading-row").is_visible(), "and it goes away afterwards"
+    assert errors_on(page) == []
