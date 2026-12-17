@@ -387,6 +387,55 @@ def test_the_launcher_offers_a_port_and_a_browser_switch() -> None:
     assert argparse  # the launcher parses its own arguments
 
 
+def test_reloading_on_save_does_not_drag_in_the_debug_menu() -> None:
+    """Two different wishes, and only one of them is wanted while working.
+
+    Dash's debug menu floats over the corner of the page and its first
+    panel advertises a Plotly subscription, so --debug reloads quietly and
+    --devtools is what brings the menu back.
+    """
+    from unittest.mock import patch
+
+    from si_toolkit.gui import launch
+
+    with patch("si_toolkit.gui.app.build_app") as build, patch("webbrowser.open"):
+        launch.main(["--no-browser", "--debug"])
+
+    quiet = build.return_value.run.call_args.kwargs
+    assert quiet["debug"] is True
+    assert quiet["dev_tools_hot_reload"] is True
+    assert quiet["dev_tools_ui"] is False, "the menu is not part of the wish"
+
+
+def test_the_debug_menu_is_still_reachable_when_it_is_asked_for() -> None:
+    """A callback that misbehaves is exactly when the menu earns its place."""
+    from unittest.mock import patch
+
+    from si_toolkit.gui import launch
+
+    with patch("si_toolkit.gui.app.build_app") as build, patch("webbrowser.open"):
+        launch.main(["--no-browser", "--devtools"])
+
+    asked = build.return_value.run.call_args.kwargs
+    assert asked["debug"] is True
+    assert asked["dev_tools_ui"] is True
+
+
+def test_a_plain_run_reloads_nothing_and_shows_nothing() -> None:
+    """The way the tool is actually used: no reloader, no menu."""
+    from unittest.mock import patch
+
+    from si_toolkit.gui import launch
+
+    with patch("si_toolkit.gui.app.build_app") as build, patch("webbrowser.open"):
+        launch.main(["--no-browser"])
+
+    plain = build.return_value.run.call_args.kwargs
+    assert plain["debug"] is False
+    assert plain["dev_tools_ui"] is False
+    assert plain["dev_tools_hot_reload"] is False
+
+
 def many_port_network(n_ports: int) -> NetworkFile:
     """Build a small sweep with many ports, for the offer-cap tests."""
     import skrf
