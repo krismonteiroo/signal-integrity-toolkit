@@ -1068,11 +1068,23 @@ def test_the_compare_picker_follows_the_language(page: Page) -> None:
     page.wait_for_timeout(2000)
 
     page.locator("#cmp-params .smatrix input[type=checkbox]").first.check()
-    page.wait_for_timeout(1200)
+    # Waited on the tick being *recorded*, not on a stopwatch. The readout
+    # line is written by the same round trip that saves the selection, so a
+    # second name appearing there is the proof the save happened. A timer
+    # passed here and lost the tick on a slower machine, which is a test
+    # measuring its own patience rather than the application.
+    page.wait_for_function(
+        "() => (document.querySelector('#cmp-selected')?.innerText || '').split(',').length > 1",
+        timeout=30_000,
+    )
     before = page.locator("#cmp-selected").inner_text().split(":")[-1].strip()
 
     page.click("#lang-pt")
-    page.wait_for_timeout(3000)
+    page.wait_for_function(
+        "() => (document.querySelector('#cmp-params')?.innerText || '').includes('Todas')",
+        timeout=30_000,
+    )
+    page.wait_for_timeout(1500)
 
     picker = page.locator("#cmp-params")
     assert "Todas" in picker.inner_text()
