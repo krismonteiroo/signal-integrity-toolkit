@@ -1213,7 +1213,7 @@ def _analyze_page(
                 else [],
                 id="analyze-params-note",
             ),
-            html.Div(_geometry_card(first, language), id="geo-card"),
+            html.Div(_geometry_card(first, language, seed.get("eps")), id="geo-card"),
             _tdr_settings(first, language, dict(seed.get("tdr") or {})),
             html.Div(id="analyze-body"),
         ]
@@ -1438,21 +1438,29 @@ def _register_saving(app: dash.Dash) -> None:
         Output("language", "data", allow_duplicate=True),
         Output("height", "value", allow_duplicate=True),
         Output("width", "value", allow_duplicate=True),
-        Output("eps-share", "data", allow_duplicate=True),
         Output("restore-chrome", "data", allow_duplicate=True),
-        Input("analyze-file", "value"),
+        # The geometry card arriving, not the file picker: it proves the
+        # pane was rebuilt, and it differs from _retune's trigger. Two
+        # callbacks with the same output *and* the same trigger collide -
+        # the duplicate-output hash is derived from the inputs - and Dash
+        # then refuses the whole page.
+        #
+        # The permittivity is deliberately not written here. Whoever
+        # rebuilds the card seeds it, from the selection store, so there is
+        # one writer and nothing to race.
+        Input("geo-card", "children"),
         State("restore-chrome", "data"),
         prevent_initial_call=True,
     )
-    def _apply_chrome(_label: Any, held: Any) -> Any:
-        """Apply a restored session's language and chart size, once, and late.
+    def _apply_chrome(_card: Any, held: Any) -> Any:
+        """Apply a restored session's language, chart size and permittivity.
 
         Late on purpose. These are read by the callback that draws the chart,
         alongside the file picker - so writing them while the Analyze pane is
         still being rebuilt wakes that callback with half its inputs missing.
-        Waiting for the file picker to exist is waiting for the pane, and the
-        file picker is an input here precisely because it is the thing that
-        proves the pane arrived.
+        Waiting for the geometry card is waiting for the pane, and it lands
+        after _retune has reseeded the calculator for the new file, so the
+        permittivity restored here is the one that survives.
         """
         if not isinstance(held, dict):
             raise dash.exceptions.PreventUpdate
@@ -1460,7 +1468,6 @@ def _register_saving(app: dash.Dash) -> None:
             held.get("language") or dash.no_update,
             held.get("height") or dash.no_update,
             held.get("width") or dash.no_update,
-            held.get("eps") or dash.no_update,
             None,
         )
 
@@ -1566,9 +1573,15 @@ def _register_analysis(app: dash.Dash) -> None:
         Input("analyze-file", "value"),
         State("language", "data"),
         State("open-files", "data"),
+        # The permittivity the page is already working with. Two paths
+        # rebuild this card - the pane builder and this callback - and if
+        # they seed it differently then whichever lands last wins. That is a
+        # race, and a race over a number that scales every length and every
+        # TDR distance is not one to leave running.
+        State("analyze-selection", "data"),
         prevent_initial_call=True,
     )
-    def _retune(label: Any, language: Any, keys: Any) -> Any:
+    def _retune(label: Any, language: Any, keys: Any, showing: Any) -> Any:
         networks = registry.networks(list(keys or []))
         chosen = next((item for item in networks if item.label == label), None)
         if chosen is None:
@@ -1578,6 +1591,10 @@ def _register_analysis(app: dash.Dash) -> None:
         high = round(chosen.frequency.stop_hz / 1e9, 4)
         specs = state.available_parameters(chosen)
         code = _language(language)
+        # Carried across a change of file on purpose: the permittivity is a
+        # property of the stackup somebody typed in, not of the file.
+        seeded = dict(showing or {})
+        eps = float(seeded["eps"]) if seeded.get("eps") else state.DEFAULT_EPS_EFF
         return (
             low,
             high,
@@ -1593,8 +1610,8 @@ def _register_analysis(app: dash.Dash) -> None:
             [views.message(translate("control.params_capped", code, ports=chosen.n_ports))]
             if state.parameters_capped(chosen)
             else [],
-            _geometry_card(chosen, code),
-            state.DEFAULT_EPS_EFF,
+            _geometry_card(chosen, code, eps),
+            eps,
         )
 
     @app.callback(
@@ -1736,6 +1753,7 @@ def _register_analysis(app: dash.Dash) -> None:
             # it out would come back quoting worst cases for a range the
             # person never chose.
             "band": list(band or []),
+            "eps": float(eps_share) if eps_share else state.DEFAULT_EPS_EFF,
             "tdr": settings,
         }
 
@@ -1962,7 +1980,7 @@ def _geometry_variable(
     )
 
 
-def _geometry_card(network: NetworkFile, language: Language) -> html.Div:
+def _geometry_card(network: NetworkFile, language: Language, eps: float | None = None) -> html.Div:
     """Return the delay-permittivity-length calculator, seeded from the file.
 
     One relation, three variables, one pin: the pinned variable is held
@@ -1986,7 +2004,11 @@ def _geometry_card(network: NetworkFile, language: Language) -> html.Div:
         fixed="delay",
         edited="eps",
         delay_ps=measured * 1e12,
-        eps_eff=state.DEFAULT_EPS_EFF,
+        # A restored analysis brings its own permittivity. It is a property
+        # of the stackup somebody typed in, not of the file, and coming back
+        # at the default would scale every length and every TDR distance by
+        # the square root of the ratio - wrong numbers, presented as right.
+        eps_eff=float(eps) if eps else state.DEFAULT_EPS_EFF,
         length_mm=None,
     )
     pin_title = translate("geometry.pin", language)

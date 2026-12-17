@@ -77,7 +77,20 @@ def server() -> Iterator[str]:
     port = free_port()
     app = build_app()
     thread = threading.Thread(
-        target=lambda: app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False),
+        # debug=True for the validation, not for the tooling. Dash only
+        # checks for two callbacks claiming one output when debug is on, and
+        # a page that fails that check renders nothing at all - which is
+        # exactly what happened while this suite was green and the app was
+        # dead in the browser. The reloader and the floating debug menu are
+        # both off; it is the checking that is wanted.
+        target=lambda: app.run(
+            host="127.0.0.1",
+            port=port,
+            debug=True,
+            use_reloader=False,
+            dev_tools_ui=False,
+            dev_tools_hot_reload=False,
+        ),
         daemon=True,
     )
     thread.start()
@@ -1254,3 +1267,35 @@ def test_nothing_is_offered_to_resume_when_there_is_nothing(page: Page) -> None:
     """The banner is a real offer, so it must not appear out of habit."""
     assert not page.locator("#resume-row").is_visible()
     assert errors_on(page) == []
+
+
+def test_a_restored_analysis_brings_back_its_permittivity(page: Page) -> None:
+    """It came back at the default for a while, and intermittently at that.
+
+    Two paths rebuild the geometry card - the pane builder and the callback
+    that follows the file picker - and they were seeding it differently, so
+    whichever landed last won. The number decides every length and every TDR
+    distance: at 4 instead of 9 they are all out by a factor of 1.5, quietly
+    and in the right-looking units.
+    """
+    open_sample(page, SAMPLE_A)
+    page.wait_for_timeout(1500)
+
+    page.fill("#geo-eps", "9")
+    page.keyboard.press("Tab")
+    page.wait_for_timeout(2500)
+    assert page.locator("#geo-eps").input_value() == "9"
+    length_then = page.locator("#geo-length").input_value()
+
+    page.fill("#save-name", "eps nine")
+    page.click("#save-now")
+    page.wait_for_timeout(2500)
+
+    page.locator("#file-list .xbtn").first.click()
+    page.wait_for_timeout(2500)
+    page.locator(".savedrow", has_text="eps nine").locator(".savedopen").click()
+    page.wait_for_timeout(5000)
+
+    assert page.locator("#geo-eps").input_value() == "9", "the permittivity, not the default"
+    assert page.locator("#geo-length").input_value() == length_then, "so the length agrees"
+    assert errors_on(page, closing_everything=True) == []

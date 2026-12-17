@@ -497,3 +497,47 @@ def test_every_capped_offer_still_computes() -> None:
     for spec in state.available_parameters(network):
         traces = state.build_traces(network, [spec])
         assert traces[0].values.shape[0] == 20
+
+
+def test_no_two_callbacks_claim_the_same_output() -> None:
+    """Dash refuses the whole page over this, and only when it is checked.
+
+    ``allow_duplicate`` derives its hash from a callback's *inputs*, so two
+    callbacks that write the same property and are woken by the same control
+    collide even though both are marked. The front end then reports
+    "Duplicate callback outputs" and renders nothing at all.
+
+    This went unnoticed because the validation runs in debug mode, and every
+    test here started the server without it: the app was dead in the browser
+    while the suite was green. Reading the callback map directly is cheaper
+    than a browser and catches it before anyone opens the page.
+    """
+    import os
+    from collections import Counter
+
+    from si_toolkit.gui.app import build_app
+
+    before = os.environ.get("SI_TOOLKIT_HOME")
+    os.environ["SI_TOOLKIT_HOME"] = str(Path(__file__).resolve().parent / "_scratch_home")
+    try:
+        app = build_app()
+    finally:
+        if before is None:
+            os.environ.pop("SI_TOOLKIT_HOME", None)
+        else:
+            os.environ["SI_TOOLKIT_HOME"] = before
+
+    # The hashed form, which is what Dash itself compares: an
+    # allow_duplicate output carries a digest of its callback's inputs, so
+    # two legitimate duplicates differ here and two colliding ones do not.
+    # app.callback_map is the wrong source - it drops the digest, and every
+    # legitimate duplicate would read as a clash.
+    claimed: Counter[str] = Counter()
+    for entry in app._callback_list:
+        for spec in str(entry["output"]).strip(".").split("..."):
+            if spec:
+                claimed[spec] += 1
+
+    clashes = {spec: count for spec, count in claimed.items() if count > 1}
+
+    assert not clashes, f"two callbacks write the same property: {clashes}"

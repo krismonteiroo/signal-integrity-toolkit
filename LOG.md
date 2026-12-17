@@ -4,6 +4,87 @@ Session continuation log. Newest entries at the top.
 
 ---
 
+## 2026-12-17 — Saving analyses, and the test gap that hid a dead page
+
+**Status:** Ruff, format and mypy --strict clean across 37 source files.
+Nothing pushed; no remote.
+
+**Saving an analysis, and recovering the one never saved.** Both asked for,
+both built, both driven in a real browser across two separate runs of the
+server.
+
+The finding that shaped it: a file dropped on the page has **no path**.
+`open_upload` takes bytes and the browser never says where they came from, so
+a session recording "which files were open" as a list of paths would have
+worked for the shipped samples and failed on exactly the measured files the
+tool exists for. The registry already computed a sha256 per upload, so the
+bytes go to a content-addressed cache and the session names them by digest.
+Deduplication comes free, and a file renamed on disk is still the same entry.
+
+A saved analysis is a small versioned JSON: open files, the Analyze tab's
+file, chart, parameters, band and TDR settings, the comparisons, the language
+and chart size. Never the measured data - a forty-port file is three
+megabytes and belongs in the cache, which is capped at 512 MB, drops its
+oldest, and has a Clear button showing the current size.
+
+The recovery offer works because of one ordering detail: the autosave of the
+run that just ended is rotated to `previous.json` **as the server starts**,
+before the new run writes anything. Without that, the first autosave destroys
+what somebody opened the toolkit to recover.
+
+It needed no rebuild of the page because the Compare tab already restored
+itself from a store - that is how its tabs keep their contents. Analyze now
+seeds from `analyze-selection` the same way, and an empty store means the old
+defaults, so every path but a restore behaves as before.
+
+**Then Kris said the app was broken, and it was.** Dash reported "Duplicate
+callback outputs" and rendered nothing: no file could be opened. Two
+callbacks wrote `eps-share` and both were woken by `analyze-file`, and
+`allow_duplicate` derives its hash from the callback's *inputs* - so two
+marked duplicates still collided. The fix is one line of intent: the
+restore-chrome callback now waits on the geometry card appearing instead,
+which proves the same thing (the pane was rebuilt), differs from `_retune`'s
+trigger, and lands *after* `_retune` reseeds the calculator, so the restored
+permittivity is the one that survives.
+
+**The test gap is the real lesson.** 1647 tests were green while the page was
+dead in the browser, because Dash only runs that check in debug mode and
+every test started the server without it. Two things closed it, and both were
+proved by putting the fault back and watching them fail:
+
+- `test_no_two_callbacks_claim_the_same_output` reads `app._callback_list`,
+  where outputs carry the hash Dash itself compares. `app.callback_map` is
+  the wrong source - it drops the hash, and every legitimate duplicate reads
+  as a clash.
+- The journey server now runs `debug=True` with the reloader and the debug
+  menu both off. It is the checking that is wanted, not the tooling. Which
+  flag was needed was measured, not assumed: `dev_tools_props_check` alone
+  does not do it.
+
+**And a second fault behind the first.** Restoring the permittivity worked
+twice and failed once - 9, 9, 4 across three identical runs. Two paths
+rebuild the geometry card, the pane builder and the callback that follows
+the file picker, and they were seeding it differently; whichever landed last
+won. The fix is to give the number one writer: the selection store seeds the
+card wherever it is built, so there is nothing to race. It also means the
+permittivity now carries across a change of file, which is right - it is a
+property of the stackup somebody typed in, not of the file. A flaky restore
+of that number is worse than none: at 4 instead of 9 every length and every
+TDR distance is out by a factor of 1.5, quietly and in the right-looking
+units.
+
+**Still open.** CI has never executed. The README has no screenshots. Nothing
+is published and no remote exists. Closing the *last* open file still raises
+one Dash notice - the pane is torn down while the chart callback is woken by
+its parameter list going to zero matches. Pre-existing, harmless, and named
+in one place in the journey helper rather than excused by a blanket filter.
+
+**How to resume.** Saving is finished. Next is the visual polish, then the
+GitHub repository and a README with images - Kris wants it close in style to
+the storytold repos, and an example link is still needed to calibrate that.
+
+---
+
 ## 2026-12-16 — The parameter picker becomes readable
 
 **Status:** 1540 tests passing. Ruff, format and mypy --strict clean across
