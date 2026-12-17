@@ -167,6 +167,41 @@ _TEXT: dict[str, dict[Language, str]] = {
     "control.reflection": {"en": "Reflection", "pt": "Reflexão"},
     "control.transmission": {"en": "Transmission", "pt": "Transmissão"},
     "control.mixed_mode": {"en": "Mixed-mode", "pt": "Mixed-mode"},
+    "saved.heading": {"en": "Analyses", "pt": "Análises"},
+    "saved.name": {"en": "Name this analysis", "pt": "Nomeie esta análise"},
+    "saved.save": {"en": "Save", "pt": "Salvar"},
+    "saved.none": {"en": "Nothing saved yet.", "pt": "Nada salvo ainda."},
+    "saved.open": {"en": "Open", "pt": "Abrir"},
+    "saved.delete": {"en": "Delete", "pt": "Excluir"},
+    "saved.stored": {"en": "Saved as “{name}”.", "pt": "Salva como “{name}”."},
+    "saved.opened": {"en": "Opened “{name}”.", "pt": "Aberta: “{name}”."},
+    "saved.needs_name": {
+        "en": "Give the analysis a name first.",
+        "pt": "Dê um nome à análise primeiro.",
+    },
+    "saved.needs_files": {
+        "en": "Open a file before saving.",
+        "pt": "Abra um arquivo antes de salvar.",
+    },
+    "saved.missing": {
+        "en": "{count} file(s) could not be found and were left out: {names}",
+        "pt": "{count} arquivo(s) não foram encontrados e ficaram de fora: {names}",
+    },
+    "saved.previous": {
+        "en": "An unsaved session from last time is still here.",
+        "pt": "Há uma sessão não salva da última vez.",
+    },
+    "saved.resume": {"en": "Resume it", "pt": "Retomar"},
+    "saved.dismiss": {"en": "Dismiss", "pt": "Dispensar"},
+    "saved.cache": {"en": "Cached measurements: {size}", "pt": "Medições em cache: {size}"},
+    "saved.clear_cache": {"en": "Clear cache", "pt": "Limpar cache"},
+    "saved.cache_cleared": {"en": "Freed {size}.", "pt": "Liberados {size}."},
+    "saved.where": {
+        "en": "Saved analyses and cached measurements live outside this project, "
+        "in your user folder.",
+        "pt": "As análises salvas e as medições em cache ficam fora deste projeto, "
+        "na sua pasta de usuário.",
+    },
     "params.all": {"en": "All", "pt": "Todas"},
     "params.plotting": {"en": "Plotting ({count}):", "pt": "Plotando ({count}):"},
     "params.none": {"en": "Nothing selected.", "pt": "Nada selecionado."},

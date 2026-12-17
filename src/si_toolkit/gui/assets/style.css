@@ -921,3 +921,114 @@ table.smatrix input[type="checkbox"] {
 .smatrix .rowhead > span {
   margin-right: 6px;
 }
+
+/* Saved analyses: the name box, the list, and the cache line under it. */
+.savebox {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.savename {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font: inherit;
+  font-size: 12px;
+}
+
+.savesaid:empty {
+  display: none;
+}
+
+.savedlist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.savedrow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.savedopen {
+  flex: 1 1 auto;
+  /* Both the name and the file list are one line each and ellipsised, so
+   * the row stays the same height whatever it is called. Without the zero
+   * minimum a flex child refuses to shrink and the text spills instead. */
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 4px 6px;
+  border-radius: var(--radius);
+  text-align: left;
+}
+
+.savedopen:hover {
+  background: var(--accent-soft);
+}
+
+.savedname {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* What a session is recognised by: the files in it, not the name it was
+ * given a week ago. */
+.savedwhat {
+  font-size: 11px;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.cacheline {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.cacheline .plain {
+  padding: 1px 6px;
+  font-size: 11px;
+}
+
+/* The offer to pick up a session that was never saved. */
+.resume {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--accent);
+  border-left-width: 3px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  font-size: 13px;
+}
+
+.wherepath {
+  display: block;
+  margin-top: 3px;
+  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-size: 11px;
+  word-break: break-all;
+  color: var(--ink-soft);
+}

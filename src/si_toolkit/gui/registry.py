@@ -19,9 +19,9 @@ from __future__ import annotations
 
 import hashlib
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
-from si_toolkit.gui import state
+from si_toolkit.gui import saved, state
 
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
     from pathlib import Path
@@ -29,6 +29,7 @@ if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
     from si_toolkit.core.models import NetworkFile
 
 __all__ = [
+    "Source",
     "clear",
     "forget",
     "networks",
@@ -36,10 +37,30 @@ __all__ = [
     "open_upload",
     "outcome",
     "reload",
+    "reopen",
+    "source",
 ]
+
+
+class Source(NamedTuple):
+    """Where one open file came from, and how to find it again.
+
+    A saved analysis has to be able to re-open what was on screen, and the
+    two origins need different answers for that. A shipped dataset has a
+    path that will still be there. An upload does not have a path at all -
+    the browser hands over bytes and never says where they live - so the
+    only durable name it has is a digest of its contents, which is what the
+    cache files it under.
+    """
+
+    origin: str
+    name: str
+    digest: str
+
 
 _LOCK = threading.Lock()
 _OPEN: dict[str, state.LoadOutcome] = {}
+_SOURCE: dict[str, Source] = {}
 
 
 def _store(key: str, loaded: state.LoadOutcome) -> str:
@@ -53,6 +74,7 @@ def open_sample(path: Path) -> str:
     """Open one of the shipped datasets and return its key."""
     key = path.stem
     with _LOCK:
+        _SOURCE[key] = Source(origin="sample", name=path.name, digest="")
         if key in _OPEN:
             return key
     return _store(key, state.load_path(path))
@@ -64,14 +86,49 @@ def open_upload(name: str, data: bytes) -> str:
     The key carries a digest of the contents, so re-uploading a changed file
     of the same name opens the new one rather than silently showing the old.
     """
-    digest = hashlib.sha256(data).hexdigest()[:8]
+    full = hashlib.sha256(data).hexdigest()
+    digest = full[:8]
     stem = name.rsplit(".", 1)[0]
     key = f"{stem}#{digest}"
 
+    # Kept whether or not this session is ever saved: recovering a session
+    # that was *not* saved is the case that needs the bytes most, and by
+    # then the browser is long past being able to hand them over again.
+    saved.remember_file(full, name, data)
+
     with _LOCK:
+        _SOURCE[key] = Source(origin="upload", name=name, digest=full)
         if key in _OPEN:
             return key
     return _store(key, state.load_bytes(name, data, label=stem))
+
+
+def source(key: str) -> Source | None:
+    """Return where one open file came from, or ``None`` if unknown."""
+    with _LOCK:
+        return _SOURCE.get(key)
+
+
+def reopen(entry: dict[str, str]) -> str | None:
+    """Re-open one file a saved analysis named, or return ``None``.
+
+    ``None`` is a real answer, not a failure: a shipped dataset can be
+    missing from an installation without the repository, and a cached
+    upload can have been trimmed. The caller says which files did not come
+    back rather than refusing to restore the rest.
+    """
+    if str(entry.get("origin")) == "sample":
+        stem = str(entry.get("label") or entry.get("key") or "")
+        for path in state.sample_datasets():
+            if path.stem == stem:
+                return open_sample(path)
+        return None
+
+    digest = str(entry.get("digest") or "")
+    data = saved.read_file(digest) if digest else None
+    if data is None:
+        return None
+    return open_upload(str(entry.get("name") or "upload.s2p"), data)
 
 
 def outcome(key: str) -> state.LoadOutcome | None:
@@ -126,3 +183,4 @@ def clear() -> None:
     """Drop everything. Used by the tests between cases; Refresh reloads."""
     with _LOCK:
         _OPEN.clear()
+        _SOURCE.clear()

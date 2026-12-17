@@ -30,6 +30,7 @@ __all__ = [
     "file_row",
     "observation_list",
     "parameter_matrix",
+    "saved_rows",
     "selected_line",
     "summary_table",
     "topbar",
@@ -640,5 +641,45 @@ def help_panel(language: Language = DEFAULT_LANGUAGE) -> html.Details:
                     ),
                 ],
             ),
+        ],
+    )
+
+
+def saved_rows(entries: list[Any], language: Language = DEFAULT_LANGUAGE) -> Any:
+    """Return the list of saved analyses, each with Open and Delete.
+
+    The line under each name is the files it holds. That is what a person
+    recognises a session by - "placa rev B" means nothing a week later, and
+    "thru_1in, thru_2in +3" means everything.
+    """
+    if not entries:
+        return html.Div(translate("saved.none", language), className="meta")
+
+    return html.Div(
+        className="savedlist",
+        children=[
+            html.Div(
+                className="savedrow",
+                children=[
+                    html.Button(
+                        [
+                            html.Span(entry.name, className="savedname"),
+                            html.Span(entry.summary, className="savedwhat"),
+                        ],
+                        id={"kind": "saved-open", "slug": entry.slug},
+                        className="plain savedopen",
+                        n_clicks=0,
+                        title=translate("saved.open", language),
+                    ),
+                    html.Button(
+                        CLOSE_GLYPH,
+                        id={"kind": "saved-delete", "slug": entry.slug},
+                        className="xbtn",
+                        n_clicks=0,
+                        title=translate("saved.delete", language),
+                    ),
+                ],
+            )
+            for entry in entries
         ],
     )

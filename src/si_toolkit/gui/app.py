@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,7 +36,7 @@ import numpy as np
 from dash import ALL, Input, Output, State, callback_context, dcc, html
 
 from si_toolkit.errors import SIToolkitError
-from si_toolkit.gui import exports, registry, state, views
+from si_toolkit.gui import exports, registry, saved, session, state, views
 from si_toolkit.gui.views import CLOSE_GLYPH
 from si_toolkit.i18n import DEFAULT_LANGUAGE, LANGUAGES, Language, translate
 from si_toolkit.report.summary import worst_case_table
@@ -319,7 +320,7 @@ def _column_of(name: str) -> int:
     return _indices(name)[1]
 
 
-def layout() -> html.Div:
+def layout(resume: dict[str, Any] | None = None) -> html.Div:
     """Return the whole page.
 
     Built once; everything that changes is filled in by a callback, so the
@@ -348,6 +349,23 @@ def layout() -> html.Div:
             # the answer it gave has to outlive that, or the download
             # callback reads a control that is briefly not there.
             dcc.Store(id="cmp-download-choice"),
+            # Bumped whenever the list of saved analyses changes, so the list
+            # is rebuilt by one callback rather than by each of the three
+            # that can change it.
+            dcc.Store(id="saved-at", data=0),
+            # Where the autosave callback puts its result. Dash needs an
+            # output; the disk is the real one.
+            dcc.Store(id="autosaved", data=0),
+            # The session recovered from last time, held until it is taken
+            # up or dismissed. Read once at startup; never written to disk
+            # from here.
+            dcc.Store(id="resume-offer", data=resume),
+            # The language, chart size and permittivity a restored analysis
+            # asked for, held until the Analyze pane exists to receive them.
+            # See _apply_chrome: writing them any earlier means the chart
+            # callback is woken by them while the file picker it also reads
+            # has not been rebuilt yet.
+            dcc.Store(id="restore-chrome", data=None),
             dcc.Download(id="download"),
             views.topbar(),
             html.Div(
@@ -377,6 +395,28 @@ def layout() -> html.Div:
                             ),
                             dcc.Store(id="files-open", data=True),
                             html.Div(id="file-list"),
+                            html.H2(id="lbl-saved"),
+                            html.Div(
+                                className="field savebox",
+                                children=[
+                                    dcc.Input(
+                                        id="save-name",
+                                        type="text",
+                                        debounce=False,
+                                        className="savename",
+                                    ),
+                                    html.Button(id="save-now", className="primary", n_clicks=0),
+                                ],
+                            ),
+                            html.Div(id="save-said", className="savesaid"),
+                            html.Div(id="saved-list"),
+                            html.Div(
+                                className="cacheline",
+                                children=[
+                                    html.Span(id="cache-line", className="meta"),
+                                    html.Button(id="clear-cache", className="plain", n_clicks=0),
+                                ],
+                            ),
                             html.H2(id="lbl-size"),
                             html.Div(
                                 className="field",
@@ -462,6 +502,21 @@ def layout() -> html.Div:
                                     ),
                                 ],
                             ),
+                            # Built here, hidden by style, for the reason
+                            # the whole page is: a button that only exists
+                            # sometimes is a button some callback will read
+                            # while it is gone.
+                            html.Div(
+                                id="resume-row",
+                                className="resume",
+                                style=HIDDEN,
+                                children=[
+                                    html.Span(id="resume-text"),
+                                    html.Span(id="resume-what", className="savedwhat"),
+                                    html.Button(id="resume-yes", className="primary", n_clicks=0),
+                                    html.Button(id="resume-no", className="plain", n_clicks=0),
+                                ],
+                            ),
                             html.Div(
                                 id="page",
                                 children=[
@@ -537,6 +592,9 @@ def register(app: dash.Dash) -> None:
         Output("lbl-height", "children"),
         Output("lbl-width", "children"),
         Output("lbl-help", "children"),
+        Output("lbl-saved", "children"),
+        Output("save-name", "placeholder"),
+        Output("save-now", "children"),
         Output("upload", "children"),
         Output("width", "options"),
         Output("help-body", "children"),
@@ -558,6 +616,9 @@ def register(app: dash.Dash) -> None:
             translate("sidebar.height", code),
             translate("sidebar.width", code),
             translate("sidebar.help", code),
+            translate("saved.heading", code),
+            translate("saved.name", code),
+            translate("saved.save", code),
             html.Div(translate("sidebar.upload_hint", code)),
             [
                 {"label": translate(f"size.{token}", code), "value": token}
@@ -566,6 +627,17 @@ def register(app: dash.Dash) -> None:
             html.Div(
                 [
                     html.Div(translate("sidebar.samples_help", code), className="hint"),
+                    html.Div(style={"height": "8px"}),
+                    # Said plainly, because the cache holds copies of
+                    # whatever was opened - which may be measurements that
+                    # are nobody's to redistribute.
+                    html.Div(
+                        [
+                            translate("saved.where", code),
+                            html.Code(str(saved.home()), className="wherepath"),
+                        ],
+                        className="hint",
+                    ),
                     html.Div(style={"height": "10px"}),
                     dcc.Markdown(translate("app.conventions", code)),
                     html.Div(translate("about.heading", code), style={"fontWeight": 700}),
@@ -660,8 +732,12 @@ def register(app: dash.Dash) -> None:
         Output("analyze-pane", "children"),
         Input("open-files", "data"),
         Input("language", "data"),
+        # State, not Input: the pane must not rebuild itself every time the
+        # chart redraws. It is read when the pane is built so a restored
+        # session comes back as the analysis it was.
+        State("analyze-selection", "data"),
     )
-    def _draw_analyze(keys: Any, language: Any) -> Any:
+    def _draw_analyze(keys: Any, language: Any, showing: Any) -> Any:
         """Fill the Analyze pane, and only when something about it changed.
 
         Swapping one tab's controls out for the other's used to destroy ids
@@ -679,7 +755,7 @@ def register(app: dash.Dash) -> None:
         networks = registry.networks(list(keys or []))
         if not networks:
             return views.message(translate("app.empty", code))
-        return _analyze_page(networks, code)
+        return _analyze_page(networks, code, dict(showing or {}))
 
     @app.callback(
         Output("compare-pane", "children"),
@@ -971,6 +1047,7 @@ def register(app: dash.Dash) -> None:
             ]
             return views.selected_line(sorted(names, key=_sort_key), _language(language))
 
+    _register_saving(app)
     _register_analysis(app)
     _register_comparison(app)
 
@@ -992,15 +1069,73 @@ def _credits(language: Language) -> html.Div:
 # ------------------------------------------------------------- analyse tab
 
 
-def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
-    """Return the Analyze tab, whose controls live in a row above the chart."""
+def _number(value: Any, fallback: float) -> float:
+    """Return a saved number, or the control's own default if it is unusable."""
+    if isinstance(value, (int, float, str)):
+        try:
+            return float(value)
+        except ValueError:
+            return fallback
+    return fallback
+
+
+def _as_names(value: Any) -> list[str]:
+    """Return a list of parameter names, whatever shape arrived."""
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return []
+
+
+def _seeded_band(value: Any, low: float, high: float) -> list[float]:
+    """Return a saved band clamped into what this file actually sweeps.
+
+    A band restored from another file would narrow the analysis to a range
+    the sweep does not cover, and the worst cases underneath would be quoted
+    for it without saying so.
+    """
+    if isinstance(value, list) and len(value) == 2:
+        try:
+            start, stop = float(value[0]), float(value[1])
+        except (TypeError, ValueError):
+            return [low, high]
+        start, stop = max(low, min(start, high)), max(low, min(stop, high))
+        if stop > start:
+            return [round(start, 4), round(stop, 4)]
+    return [low, high]
+
+
+def _analyze_page(
+    networks: list[NetworkFile], language: Language, showing: dict[str, Any] | None = None
+) -> Any:
+    """Return the Analyze tab, whose controls live in a row above the chart.
+
+    ``showing`` is the selection store: the file, chart, parameters, band
+    and TDR settings the tab was last on. The Compare tab has always rebuilt
+    itself from a store like this, which is how its tabs keep their
+    contents; doing the same here is what lets a saved analysis come back as
+    the analysis it was rather than as the file it happened to open.
+
+    An empty ``showing`` means the defaults, which is every case but a
+    restore.
+    """
     labels = [network.label for network in networks]
-    first = networks[0]
+    seed = dict(showing or {})
+    first = next((item for item in networks if item.label == seed.get("label")), networks[0])
+
     # Born with the file's own band rather than with 0-1. A slider that
     # starts wrong does not merely look wrong: the band narrows the analysis,
     # so the worst cases underneath were being quoted for 0.05-1 GHz.
     low = round(first.frequency.start_hz / 1e9, 4)
     high = round(first.frequency.stop_hz / 1e9, 4)
+    band = _seeded_band(seed.get("band"), low, high)
+
+    offered = {spec.label for spec in state.available_parameters(first)}
+    wanted = [name for name in _as_names(seed.get("params")) if name in offered]
+    chosen = wanted or [name for name in ("S11", "S21") if name in offered]
+
+    kind = str(seed.get("kind") or "magnitude")
+    if kind not in CHART_KINDS:
+        kind = "magnitude"
 
     return html.Div(
         [
@@ -1015,7 +1150,7 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                             dcc.Dropdown(
                                 id="analyze-file",
                                 options=[{"label": name, "value": name} for name in labels],
-                                value=labels[0],
+                                value=first.label,
                                 clearable=False,
                             ),
                         ],
@@ -1027,10 +1162,10 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                             dcc.RadioItems(
                                 id="analyze-kind",
                                 options=[
-                                    {"label": translate(_CHART_KEYS[kind], language), "value": kind}
-                                    for kind in CHART_KINDS
+                                    {"label": translate(_CHART_KEYS[item], language), "value": item}
+                                    for item in CHART_KINDS
                                 ],
-                                value="magnitude",
+                                value=kind,
                                 inline=True,
                                 inputStyle={"marginRight": "4px", "marginLeft": "10px"},
                             ),
@@ -1048,7 +1183,7 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                                 id="analyze-band",
                                 min=low,
                                 max=high,
-                                value=[low, high],
+                                value=band,
                                 marks=None,
                                 tooltip={"placement": "bottom"},
                             ),
@@ -1060,7 +1195,7 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                 views.parameter_matrix(
                     first,
                     state.available_parameters(first),
-                    ["S11", "S21"],
+                    chosen,
                     group="analyze",
                     capped=state.parameters_capped(first),
                     language=language,
@@ -1079,10 +1214,338 @@ def _analyze_page(networks: list[NetworkFile], language: Language) -> Any:
                 id="analyze-params-note",
             ),
             html.Div(_geometry_card(first, language), id="geo-card"),
-            _tdr_settings(first, language),
+            _tdr_settings(first, language, dict(seed.get("tdr") or {})),
             html.Div(id="analyze-body"),
         ]
     )
+
+
+def _human_size(count: int) -> str:
+    """Return a byte count the way a person would say it."""
+    if count < 1024:
+        return f"{count} B"
+    if count < 1024 * 1024:
+        return f"{count / 1024:.0f} kB"
+    return f"{count / (1024 * 1024):.1f} MB"
+
+
+def open_file_entries(keys: list[str]) -> list[dict[str, Any]]:
+    """Describe the open files well enough to open them again later.
+
+    A shipped dataset is found by its name; an upload has no name on disk at
+    all, only the digest its bytes are cached under. Both are written down
+    here so restoring never has to guess which kind it is looking at.
+    """
+    entries: list[dict[str, Any]] = []
+    for key in keys:
+        loaded = registry.outcome(key)
+        origin = registry.source(key)
+        if loaded is None or loaded.network is None or origin is None:
+            continue
+        entries.append(
+            {
+                "key": key,
+                "label": loaded.network.label,
+                "origin": origin.origin,
+                "name": origin.name,
+                "digest": origin.digest,
+            }
+        )
+    return entries
+
+
+def reopen_entries(entries: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
+    """Re-open what a saved analysis named: the keys back, and what is gone.
+
+    A missing file is reported rather than fatal. A session of six files
+    with one trimmed from the cache is still five sixths of an analysis, and
+    refusing the whole thing would be the worse answer.
+    """
+    keys: list[str] = []
+    missing: list[str] = []
+    for entry in entries:
+        found = registry.reopen({str(k): str(v) for k, v in entry.items() if v is not None})
+        if found is None:
+            missing.append(str(entry.get("label") or entry.get("name") or "?"))
+            continue
+        if found not in keys:
+            keys.append(found)
+    return keys, missing
+
+
+def _register_saving(app: dash.Dash) -> None:
+    """Register saving an analysis, opening one back, and resuming last time."""
+
+    @app.callback(
+        Output("saved-list", "children"),
+        Output("cache-line", "children"),
+        Output("clear-cache", "children"),
+        Input("saved-at", "data"),
+        Input("language", "data"),
+    )
+    def _list_saved(_bump: Any, language: Any) -> Any:
+        """Rebuild the list whenever any of the three things that change it did."""
+        code = _language(language)
+        return (
+            views.saved_rows(list(saved.saved_list()), code),
+            translate("saved.cache", code, size=_human_size(saved.cache_bytes())),
+            translate("saved.clear_cache", code),
+        )
+
+    @app.callback(
+        Output("saved-at", "data"),
+        Output("save-said", "children"),
+        Input("save-now", "n_clicks"),
+        State("save-name", "value"),
+        State("open-files", "data"),
+        State("language", "data"),
+        State("analyze-selection", "data"),
+        State("comparisons", "data"),
+        State("comparison-config", "data"),
+        State("height", "value"),
+        State("width", "value"),
+        State("eps-share", "data"),
+        State("saved-at", "data"),
+        prevent_initial_call=True,
+    )
+    def _save(
+        _clicks: Any,
+        name: Any,
+        keys: Any,
+        language: Any,
+        showing: Any,
+        comparisons: Any,
+        config: Any,
+        height: Any,
+        width: Any,
+        eps: Any,
+        bump: Any,
+    ) -> Any:
+        """Write what is on screen to disk, under the name given."""
+        if not _clicks_behind():
+            raise dash.exceptions.PreventUpdate
+
+        code = _language(language)
+        wanted = str(name or "").strip()
+        if not wanted:
+            return dash.no_update, views.message(translate("saved.needs_name", code), "warn")
+
+        entries = open_file_entries(list(keys or []))
+        if not entries:
+            return dash.no_update, views.message(translate("saved.needs_files", code), "warn")
+
+        saved.write(
+            wanted,
+            session.capture(
+                files=entries,
+                language=str(code),
+                analyze=dict(showing or {}),
+                comparisons=dict(comparisons or {}),
+                comparison_config=dict(config or {}),
+                chart={"height": height, "width": width},
+                eps_eff=float(eps) if eps else None,
+                saved_at=datetime.now().isoformat(timespec="seconds"),
+            ),
+        )
+        return int(bump or 0) + 1, views.message(
+            translate("saved.stored", code, name=wanted), "note"
+        )
+
+    @app.callback(
+        Output("saved-at", "data", allow_duplicate=True),
+        Input({"kind": "saved-delete", "slug": ALL}, "n_clicks"),
+        State("saved-at", "data"),
+        prevent_initial_call=True,
+    )
+    def _delete(_clicks: Any, bump: Any) -> Any:
+        """Remove one saved analysis. Its cached files stay, being shared."""
+        trigger = callback_context.triggered_id
+        if not isinstance(trigger, dict) or not _clicks_behind():
+            raise dash.exceptions.PreventUpdate
+        saved.delete(str(trigger["slug"]))
+        return int(bump or 0) + 1
+
+    @app.callback(
+        Output("open-files", "data", allow_duplicate=True),
+        Output("comparisons", "data", allow_duplicate=True),
+        Output("comparison-config", "data", allow_duplicate=True),
+        Output("analyze-selection", "data", allow_duplicate=True),
+        Output("restore-chrome", "data", allow_duplicate=True),
+        Output("save-said", "children", allow_duplicate=True),
+        Output("resume-offer", "data", allow_duplicate=True),
+        Input({"kind": "saved-open", "slug": ALL}, "n_clicks"),
+        Input("resume-yes", "n_clicks"),
+        State("resume-offer", "data"),
+        State("language", "data"),
+        prevent_initial_call=True,
+    )
+    def _open(_clicks: Any, _resume: Any, offer: Any, language: Any) -> Any:
+        """Put a saved analysis back on screen.
+
+        Every store is written in one go, because the panes read them as
+        State when they rebuild: writing them one at a time would rebuild a
+        pane against a half-applied mixture of the old session and the new.
+        """
+        if not _clicks_behind():
+            raise dash.exceptions.PreventUpdate
+
+        trigger = callback_context.triggered_id
+        code = _language(language)
+        held: tuple[Any, ...] = (dash.no_update,) * 5
+
+        if trigger == "resume-yes":
+            raw, name = offer, ""
+        elif isinstance(trigger, dict):
+            raw = saved.open_saved(str(trigger["slug"]))
+            name = str((raw or {}).get("name") or "")
+        else:
+            raise dash.exceptions.PreventUpdate
+
+        try:
+            payload = session.validate(raw)
+        except SIToolkitError as problem:
+            return (*held, views.message(str(problem), "error"), None)
+
+        keys, missing = reopen_entries(list(payload["files"]))
+        gone = translate("saved.missing", code, count=len(missing), names=", ".join(missing))
+        if not keys:
+            return (*held, views.message(gone, "error"), None)
+
+        restored = _language(str(payload.get("language") or code))
+        said = (
+            views.message(gone, "warn")
+            if missing
+            else views.message(translate("saved.opened", restored, name=name or "..."), "note")
+        )
+        chart = payload.get("chart") or {}
+
+        return (
+            keys,
+            payload.get("comparisons") or {"ids": ["1"], "active": "1"},
+            payload.get("comparison_config") or {},
+            payload.get("analyze") or {},
+            {
+                "language": restored,
+                "height": chart.get("height"),
+                "width": chart.get("width"),
+                "eps": payload.get("eps_eff") or state.DEFAULT_EPS_EFF,
+            },
+            said,
+            None,
+        )
+
+    @app.callback(
+        Output("language", "data", allow_duplicate=True),
+        Output("height", "value", allow_duplicate=True),
+        Output("width", "value", allow_duplicate=True),
+        Output("eps-share", "data", allow_duplicate=True),
+        Output("restore-chrome", "data", allow_duplicate=True),
+        Input("analyze-file", "value"),
+        State("restore-chrome", "data"),
+        prevent_initial_call=True,
+    )
+    def _apply_chrome(_label: Any, held: Any) -> Any:
+        """Apply a restored session's language and chart size, once, and late.
+
+        Late on purpose. These are read by the callback that draws the chart,
+        alongside the file picker - so writing them while the Analyze pane is
+        still being rebuilt wakes that callback with half its inputs missing.
+        Waiting for the file picker to exist is waiting for the pane, and the
+        file picker is an input here precisely because it is the thing that
+        proves the pane arrived.
+        """
+        if not isinstance(held, dict):
+            raise dash.exceptions.PreventUpdate
+        return (
+            held.get("language") or dash.no_update,
+            held.get("height") or dash.no_update,
+            held.get("width") or dash.no_update,
+            held.get("eps") or dash.no_update,
+            None,
+        )
+
+    @app.callback(
+        Output("resume-row", "style"),
+        Output("resume-text", "children"),
+        Output("resume-what", "children"),
+        Output("resume-yes", "children"),
+        Output("resume-no", "children"),
+        Input("resume-offer", "data"),
+        Input("language", "data"),
+    )
+    def _show_resume(offer: Any, language: Any) -> Any:
+        """Offer last time's session, naming the files it would bring back.
+
+        An offer to restore "a session" is not something anyone can accept
+        with any confidence about what they are about to get, so the files
+        are named in the offer itself.
+        """
+        code = _language(language)
+        words = (
+            translate("saved.previous", code),
+            translate("saved.resume", code),
+            translate("saved.dismiss", code),
+        )
+        if not isinstance(offer, dict):
+            return HIDDEN, words[0], "", words[1], words[2]
+        return {}, words[0], session.describe(offer), words[1], words[2]
+
+    @app.callback(
+        Output("resume-offer", "data", allow_duplicate=True),
+        Input("resume-no", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def _dismiss(_clicks: Any) -> Any:
+        """Put the offer away. The file on disk is left exactly where it is."""
+        if not _clicks_behind():
+            raise dash.exceptions.PreventUpdate
+        return None
+
+    @app.callback(
+        Output("autosaved", "data"),
+        Input("open-files", "data"),
+        Input("analyze-selection", "data"),
+        Input("comparisons", "data"),
+        Input("comparison-config", "data"),
+        Input("language", "data"),
+        Input("eps-share", "data"),
+        State("height", "value"),
+        State("width", "value"),
+        prevent_initial_call=True,
+    )
+    def _autosave(
+        keys: Any,
+        showing: Any,
+        comparisons: Any,
+        config: Any,
+        language: Any,
+        eps: Any,
+        height: Any,
+        width: Any,
+    ) -> Any:
+        """Keep a copy of the unnamed session, for next time.
+
+        Written on every change rather than on a timer. The session worth
+        recovering is the one that was interrupted, and an interruption does
+        not wait for the timer to come round.
+        """
+        entries = open_file_entries(list(keys or []))
+        if not entries:
+            raise dash.exceptions.PreventUpdate
+
+        saved.autosave(
+            session.capture(
+                files=entries,
+                language=str(_language(language)),
+                analyze=dict(showing or {}),
+                comparisons=dict(comparisons or {}),
+                comparison_config=dict(config or {}),
+                chart={"height": height, "width": width},
+                eps_eff=float(eps) if eps else None,
+                saved_at=datetime.now().isoformat(timespec="seconds"),
+            )
+        )
+        return len(entries)
 
 
 def _register_analysis(app: dash.Dash) -> None:
@@ -1269,6 +1732,10 @@ def _register_analysis(app: dash.Dash) -> None:
             "label": chosen.label,
             "kind": str(kind or "magnitude"),
             "params": names,
+            # The band narrows the analysis, so a saved analysis that left
+            # it out would come back quoting worst cases for a range the
+            # person never chose.
+            "band": list(band or []),
             "tdr": settings,
         }
 
@@ -1294,7 +1761,9 @@ def tdr_parameters(network: NetworkFile, current: Any = None) -> tuple[list[str]
     return labels, labels[0] if labels else None
 
 
-def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
+def _tdr_settings(
+    network: NetworkFile, language: Language, seed: dict[str, Any] | None = None
+) -> html.Div:
     """Return the TDR settings row, hidden until the TDR chart is chosen.
 
     In the page rather than drawn by the chart callback: a control created by
@@ -1302,7 +1771,8 @@ def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
     only sometimes exists fires reference errors in the browser. Hidden by
     style instead.
     """
-    reflections, first = tdr_parameters(network)
+    held = dict(seed or {})
+    reflections, first = tdr_parameters(network, held.get("param"))
     return html.Div(
         id="tdr-row",
         className="toolrow",
@@ -1330,7 +1800,7 @@ def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
                     dcc.Dropdown(
                         id="tdr-window",
                         options=[{"label": name, "value": name} for name in tdr_windows()],
-                        value="kaiser",
+                        value=str(held.get("window") or "kaiser"),
                         clearable=False,
                         style={"width": "140px"},
                     ),
@@ -1343,7 +1813,7 @@ def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
                     dcc.Input(
                         id="tdr-beta",
                         type="number",
-                        value=6.0,
+                        value=_number(held.get("beta"), 6.0),
                         min=0,
                         step="any",
                         debounce=True,
@@ -1365,7 +1835,7 @@ def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
                             },
                             {"label": translate("tdr.gate_keep", language), "value": "keep"},
                         ],
-                        value="off",
+                        value=str(held.get("gate") or "off"),
                         clearable=False,
                         style={"width": "150px"},
                     ),
@@ -1378,7 +1848,7 @@ def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
                     dcc.Input(
                         id="tdr-gate-start",
                         type="number",
-                        value=0.0,
+                        value=_number(held.get("start_mm"), 0.0),
                         min=0,
                         step="any",
                         debounce=True,
@@ -1393,7 +1863,7 @@ def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
                     dcc.Input(
                         id="tdr-gate-stop",
                         type="number",
-                        value=4.0,
+                        value=_number(held.get("stop_mm"), 4.0),
                         min=0,
                         step="any",
                         debounce=True,
@@ -1412,7 +1882,7 @@ def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
                                 "value": "on",
                             }
                         ],
-                        value=[],
+                        value=["on"] if held.get("resample") else [],
                     ),
                 ],
             ),
@@ -1423,7 +1893,7 @@ def _tdr_settings(network: NetworkFile, language: Language) -> html.Div:
                     dcc.Input(
                         id="tdr-rolloff",
                         type="number",
-                        value=25.0,
+                        value=_number(held.get("rolloff_ps"), 25.0),
                         min=0,
                         step="any",
                         debounce=True,
@@ -2353,13 +2823,22 @@ def _analyze_download(
 
 
 def build_app() -> dash.Dash:
-    """Return the configured Dash application."""
+    """Return the configured Dash application.
+
+    The rotation happens here, once, before the page exists: the autosave of
+    the session that just ended becomes the one on offer, so the new
+    session's first autosave cannot overwrite the thing somebody opened the
+    toolkit to recover.
+    """
+    saved.start_session()
+    offer = saved.previous()
+
     app = dash.Dash(
         __name__,
         title="Signal Integrity Toolkit",
         update_title=None,
         suppress_callback_exceptions=True,
     )
-    app.layout = layout()
+    app.layout = layout(resume=offer)
     register(app)
     return app
