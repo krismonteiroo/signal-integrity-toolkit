@@ -37,9 +37,7 @@ data_examples/
 # Screenshots Kris drops in for review. Local only, never shipped.
 _images/
 
-# Safety copies written before a history rewrite, and the one-off script
-# that performs it. Both are local maintenance: a file at the top of the
-# repository explaining how the commit messages were cleaned is louder than
-# the lines it removes, which defeats the point of removing them.
+# Local maintenance: one-off scripts and the safety copies they write.
+# Kept on the machine that needs them, never part of the project.
 *.bundle
 strip_trailers.py
