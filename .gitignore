@@ -37,6 +37,13 @@ data_examples/
 # Screenshots Kris drops in for review. Local only, never shipped.
 _images/
 
+# Working notes, kept on the machine and not in the project: the session
+# log and the file registry are how the next sitting picks up where the
+# last one stopped. They are written for whoever is building this, not for
+# whoever is reading it.
+INDEX.md
+LOG.md
+
 # Local maintenance: one-off scripts and the safety copies they write.
 # Kept on the machine that needs them, never part of the project.
 *.bundle
