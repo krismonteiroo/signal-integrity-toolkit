@@ -73,6 +73,13 @@ The profile above is the shipped `line_stepped_z` dataset, built from an exact
 ABCD cascade: 50 Ω, then 75 Ω, then 50 Ω again. Reading those plateaus back is
 how the transform is tested — the answer is known before the code runs.
 
+That εeff is not a guess you have to make twice. One relation — ℓ = c·τg/√εeff
+— ties the measured group delay, the permittivity and the physical length
+together; pin whichever of the three you know and editing either of the others
+recomputes the third. It lives in a fold under the chart controls, with the
+measured delay on its heading, so the number is one click away and the chart
+is not pushed down the page by a calculator most visits do not open.
+
 ### 3 — Compare builds, including across different sweeps
 
 Two or more files overlaid, with their difference underneath. Files swept over
@@ -120,6 +127,12 @@ si-tool compare reference.s2p built.s2p --interpolate
 si-tool plot channel.s4p --parameter Sdd21
 si-tool report measurement.s2p --output-dir out
 ```
+
+The interface opens at **`http://si-toolkit.localhost:8501`**. Browsers
+resolve anything under `.localhost` to the loopback address themselves, so
+that address needs no hosts file and no administrator; the server binds
+`127.0.0.1` and is not reachable from anywhere else. `http://localhost:8501`
+works just as well.
 
 Or call the library directly — the CLI and the interface are thin layers over
 these:
@@ -198,7 +211,9 @@ Version 0.1.0, and honest about it:
 - The library, CLI and interface are complete for the analyses listed above.
 - CI is configured but **has not run yet** — the repository has no remote.
   Nothing here claims a green pipeline until there is one.
-- `src/si_toolkit/gui/app.py` is 2,980 lines and is the next thing to split.
+- `src/si_toolkit/gui/app.py` is close to three thousand lines and is the
+  next thing to split. (Said in words on purpose: an exact count in a README
+  is wrong again by the following commit, and it was already wrong once.)
 - Closing the last open file still raises one Dash notice during teardown. It
   is harmless, it is named in one place in the test helper rather than hidden
   by a blanket filter, and keeping dead controls alive on an empty page to
