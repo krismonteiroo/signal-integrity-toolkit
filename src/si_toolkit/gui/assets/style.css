@@ -25,6 +25,11 @@
    * --bad stays a hue away from it, and much more saturated, so a failure
    * never reads as "merely selected". That separation is the reason the
    * accent is this dark. */
+  /* The bar gets its own token rather than borrowing --ink: that one is the
+   * body text colour, and tinting it would turn every word on the page
+   * faintly red. This is the accent taken down to a depth that carries
+   * white text without competing with the data below it. */
+  --bar-bg: #2b1719;
   --accent: #8c2f32;
   --accent-soft: #f8eded;
   --accent-deep: #6b2225;
@@ -65,7 +70,7 @@ body {
   align-items: center;
   gap: 14px;
   padding: 0 16px;
-  background: var(--ink);
+  background: var(--bar-bg);
   color: #fff;
   position: sticky;
   top: 0;
@@ -1184,7 +1189,9 @@ details.foldcard .foldbody {
   align-items: center;
   padding: 4px 6px;
   border-radius: var(--radius);
-  opacity: 0.45;
+  /* Higher than the flags sit at: they are coloured and read at a glance,
+   * a white mark on a dark bar does not. */
+  opacity: 0.6;
   transition: opacity 0.12s ease;
 }
 
