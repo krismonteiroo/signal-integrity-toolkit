@@ -15,6 +15,7 @@ read the element tree back.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -1174,3 +1175,26 @@ def test_the_buttons_read_names_above_nine_ports() -> None:
 
     assert row == [["S(10,10)"], ["S(10,1)"], [], []]
     assert column == [[], ["S(10,1)"], ["S(11,1)"], ["S11"]]
+
+
+def test_every_inline_svg_survives_being_turned_into_a_data_uri() -> None:
+    """The GitHub mark came out black because its colour was escaped twice.
+
+    _data_uri owns the escaping. Writing a pre-escaped "%23ffffff" in the
+    markup made it escape the escape - "%2523ffffff" - which is not a
+    colour, so the browser fell back to black on a dark bar and the symbol
+    read as a smudge. Nothing failed; it just looked wrong, which is the
+    kind of fault a test has to be asked for.
+    """
+    import urllib.parse
+    import xml.etree.ElementTree as ElementTree
+
+    from si_toolkit.gui.flags import flag_src, mark_src
+
+    for name, uri in (("en", flag_src("en")), ("pt", flag_src("pt")), ("mark", mark_src())):
+        assert "%2523" not in uri, f"{name}: an escape was escaped again"
+        payload = urllib.parse.unquote(uri.split(",", 1)[1])
+        ElementTree.fromstring(payload)  # raises if the browser could not parse it either
+
+        for colour in re.findall(r"fill='([^']*)'", payload):
+            assert re.fullmatch(r"#[0-9a-f]{6}", colour), f"{name}: {colour!r} is not a colour"

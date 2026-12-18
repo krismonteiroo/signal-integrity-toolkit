@@ -71,17 +71,6 @@ def topbar(language: Language = DEFAULT_LANGUAGE) -> html.Div:
             html.Span(translate("app.title", language), className="brand"),
             html.Span(translate("app.tagline", language), id="tagline", className="tagline"),
             html.Div(className="spacer"),
-            # A link, not a button: it leaves the page, and a middle click or
-            # a long press should offer what a link offers.
-            html.A(
-                html.Img(src=mark_src(), alt="GitHub"),
-                href=__repository__,
-                target="_blank",
-                rel="noopener noreferrer",
-                className="markbtn",
-                title=translate("about.repository", language),
-                id="repo-link",
-            ),
             html.Button(translate("app.refresh", language), id="refresh", n_clicks=0),
             *[
                 html.Button(
@@ -93,6 +82,28 @@ def topbar(language: Language = DEFAULT_LANGUAGE) -> html.Div:
                 )
                 for code in ("en", "pt")
             ],
+            # The two ways out of the page, kept together at the right end:
+            # the repository, then Help, which is the first thing a hand
+            # reaches coming in from that side.
+            #
+            # A link, not a button: it leaves the page, and a middle click
+            # or a long press should offer what a link offers.
+            html.A(
+                html.Img(src=mark_src(), alt="GitHub"),
+                href=__repository__,
+                target="_blank",
+                rel="noopener noreferrer",
+                className="markbtn",
+                title=translate("about.repository", language),
+                id="repo-link",
+            ),
+            html.Button(
+                "?",
+                id="help-btn",
+                className="helpbtn",
+                n_clicks=0,
+                title=translate("sidebar.help", language),
+            ),
         ],
     )
 

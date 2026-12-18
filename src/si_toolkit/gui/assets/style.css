@@ -1189,9 +1189,10 @@ details.foldcard .foldbody {
   align-items: center;
   padding: 4px 6px;
   border-radius: var(--radius);
-  /* Higher than the flags sit at: they are coloured and read at a glance,
-   * a white mark on a dark bar does not. */
-  opacity: 0.6;
+  /* Full strength: the mark is white, and white against the bar is the
+   * contrast it is there for. The flags can afford to sit back because
+   * they are coloured; a dimmed white mark just reads grey. */
+  opacity: 1;
   transition: opacity 0.12s ease;
 }
 
@@ -1202,6 +1203,108 @@ details.foldcard .foldbody {
 }
 
 .markbtn:hover {
+  background: rgb(255 255 255 / 14%);
+}
+
+/* The Help button, last in the bar and so the first thing a hand reaches
+ * coming in from the right. A question mark rather than a word, because the
+ * bar is already carrying a title and a sentence. */
+/* The Help button: a question mark, not a button-looking button.
+ *
+ * The bar already carries a title, a sentence and three other controls; one
+ * more outlined box would be noise. Bigger than the text around it so it
+ * reads as a symbol rather than as punctuation.
+ *
+ * Written as ".topbar .helpbtn" rather than ".helpbtn": the bar styles its
+ * buttons with ".topbar button", which is a class *and* an element and so
+ * outranks a bare class. The size set here was being silently overruled -
+ * the rule read 21px and the browser drew 12.5. Specificity rather than
+ * !important, so the next rule after this one can still win honestly. */
+.topbar .helpbtn {
+  width: 26px;
+  height: 26px;
+  padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1;
+  color: #fff !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  opacity: 0.7;
+  transition: opacity 0.12s ease;
+}
+
+.topbar .helpbtn:hover {
   opacity: 1;
-  background: rgb(255 255 255 / 12%);
+  background: transparent !important;
+}
+
+/* The help dialog. */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgb(21 16 17 / 55%);
+  cursor: pointer;
+}
+
+.dialog {
+  position: relative;
+  width: min(680px, 100%);
+  max-height: min(78vh, 760px);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 18px 50px rgb(21 16 17 / 28%);
+  overflow: hidden;
+}
+
+.dialoghead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.dialoghead h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.dialogclose {
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 8px;
+  color: var(--ink-soft);
+}
+
+.dialogclose:hover {
+  color: var(--ink);
+  background: var(--panel);
+}
+
+/* The text scrolls, the frame does not: a dialog that grows past the window
+ * puts its own close button out of reach. */
+.dialogbody {
+  padding: 16px 18px 20px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.55;
 }

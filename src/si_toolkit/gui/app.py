@@ -367,6 +367,38 @@ def layout(resume: dict[str, Any] | None = None) -> html.Div:
             # callback is woken by them while the file picker it also reads
             # has not been rebuilt yet.
             dcc.Store(id="restore-chrome", data=None),
+            # The help dialog. Born with the page and hidden by style, like
+            # everything else a callback has to be able to reach: a control
+            # that only sometimes exists is one some callback will read
+            # while it is gone.
+            html.Div(
+                id="help-modal",
+                className="modal",
+                style=HIDDEN,
+                children=[
+                    # The backdrop is clickable, because clicking away from
+                    # a dialog is how people close dialogs.
+                    html.Div(id="help-backdrop", className="backdrop", n_clicks=0),
+                    html.Div(
+                        className="dialog",
+                        children=[
+                            html.Div(
+                                className="dialoghead",
+                                children=[
+                                    html.H3(id="help-dialog-title"),
+                                    html.Button(
+                                        views.CLOSE_GLYPH,
+                                        id="help-close",
+                                        className="plain dialogclose",
+                                        n_clicks=0,
+                                    ),
+                                ],
+                            ),
+                            html.Div(id="help-dialog-body", className="dialogbody"),
+                        ],
+                    ),
+                ],
+            ),
             dcc.Download(id="download"),
             views.topbar(),
             html.Div(
@@ -471,6 +503,11 @@ def layout(resume: dict[str, Any] | None = None) -> html.Div:
                             ),
                             html.Details(
                                 className="help",
+                                # Named so the button in the top bar can open
+                                # it. The panel itself stays exactly where it
+                                # was: the button is a second way in, not a
+                                # second copy of the text.
+                                id="help-panel",
                                 children=[
                                     html.Summary(id="lbl-help"),
                                     html.Div(
@@ -621,6 +658,8 @@ def register(app: dash.Dash) -> None:
         Output("upload", "children"),
         Output("width", "options"),
         Output("help-body", "children"),
+        Output("help-dialog-body", "children"),
+        Output("help-dialog-title", "children"),
         Input("language", "data"),
     )
     def _label_rail(language: Any) -> Any:
@@ -652,27 +691,9 @@ def register(app: dash.Dash) -> None:
                 {"label": translate(f"size.{token}", code), "value": token}
                 for token in ("full", "wide", "medium")
             ],
-            html.Div(
-                [
-                    html.Div(translate("sidebar.samples_help", code), className="hint"),
-                    html.Div(style={"height": "8px"}),
-                    # Said plainly, because the cache holds copies of
-                    # whatever was opened - which may be measurements that
-                    # are nobody's to redistribute.
-                    html.Div(
-                        [
-                            translate("saved.where", code),
-                            html.Code(str(saved.home()), className="wherepath"),
-                        ],
-                        className="hint",
-                    ),
-                    html.Div(style={"height": "10px"}),
-                    dcc.Markdown(translate("app.conventions", code)),
-                    html.Div(translate("about.heading", code), style={"fontWeight": 700}),
-                    html.Div(translate("about.purpose", code)),
-                    _credits(code),
-                ]
-            ),
+            html.Div(help_content(code)),
+            html.Div(help_content(code)),
+            translate("sidebar.help", code),
         )
 
     @app.callback(
@@ -719,6 +740,24 @@ def register(app: dash.Dash) -> None:
         State("loading-words", "data"),
         prevent_initial_call=True,
     )
+
+    @app.callback(
+        Output("help-modal", "style"),
+        Input("help-btn", "n_clicks"),
+        Input("help-close", "n_clicks"),
+        Input("help-backdrop", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def _help_dialog(_open: Any, _close: Any, _away: Any) -> dict[str, str]:
+        """Show the help dialog, or put it away.
+
+        Three ways out on purpose - the close button, the backdrop, and
+        Escape, which lives in assets/keys.js because a key press is not a
+        Dash input. A dialog with one exit is one people feel trapped by.
+        """
+        if not _clicks_behind():
+            raise dash.exceptions.PreventUpdate
+        return {} if callback_context.triggered_id == "help-btn" else HIDDEN
 
     @app.callback(
         Output("loading-row", "style", allow_duplicate=True),
@@ -1118,6 +1157,34 @@ def register(app: dash.Dash) -> None:
     _register_saving(app)
     _register_analysis(app)
     _register_comparison(app)
+
+
+def help_content(language: Language) -> list[Any]:
+    """Return the help text, as the one source both places draw from.
+
+    It is shown twice - folded into the sidebar and in the dialog the top
+    bar opens - and two copies of a paragraph drift until one of them is
+    wrong. Built here, rendered twice: there is nothing to keep in step.
+    """
+    return [
+        html.Div(translate("sidebar.samples_help", language), className="hint"),
+        html.Div(style={"height": "8px"}),
+        # Said plainly, because the cache holds copies of whatever was
+        # opened - which may be measurements that are nobody's to
+        # redistribute.
+        html.Div(
+            [
+                translate("saved.where", language),
+                html.Code(str(saved.home()), className="wherepath"),
+            ],
+            className="hint",
+        ),
+        html.Div(style={"height": "10px"}),
+        dcc.Markdown(translate("app.conventions", language)),
+        html.Div(translate("about.heading", language), style={"fontWeight": 700}),
+        html.Div(translate("about.purpose", language)),
+        _credits(language),
+    ]
 
 
 def _credits(language: Language) -> html.Div:

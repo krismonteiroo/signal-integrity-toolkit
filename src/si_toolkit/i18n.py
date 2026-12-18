@@ -76,8 +76,8 @@ _TEXT: dict[str, dict[Language, str]] = {
     # already gone stale - it never mentioned TDR - which is what a title
     # made of feature names always does.
     "app.tagline": {
-        "en": "Read a Touchstone file the way an engineer would",
-        "pt": "Leia um arquivo Touchstone como um engenheiro leria",
+        "en": "Read Touchstone the way an engineer would",
+        "pt": "Read Touchstone the way an engineer would",
     },
     "app.refresh": {"en": "Refresh", "pt": "Atualizar"},
     "app.refresh_help": {

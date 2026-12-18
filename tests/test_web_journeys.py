@@ -1408,3 +1408,72 @@ def test_a_file_being_read_says_so_while_it_is_being_read(page: Page, tmp_path: 
     page.wait_for_selector("#file-list >> text=slowfile", timeout=120_000)
     page.wait_for_selector("#loading-row", state="hidden", timeout=30_000)
     assert errors_on(page) == []
+
+
+def test_the_help_button_opens_a_dialog_with_three_ways_out(page: Page) -> None:
+    """Asked for: a dialog, not a scroll to the panel in the sidebar.
+
+    Three exits are checked because a dialog with one is one people feel
+    trapped by - the close button, clicking away, and Escape, which lives
+    in assets/keys.js since a key press is not a Dash input.
+    """
+    dialog = page.locator("#help-modal")
+    assert not dialog.is_visible(), "it starts closed"
+
+    page.click("#help-btn")
+    page.wait_for_timeout(1000)
+    assert dialog.is_visible()
+    assert page.locator("#help-dialog-title").inner_text().strip(), "it has a heading"
+    assert "Touchstone" in page.locator("#help-dialog-body").inner_text()
+
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(1000)
+    assert not dialog.is_visible(), "Escape closes it"
+
+    page.click("#help-btn")
+    page.wait_for_timeout(800)
+    page.locator("#help-backdrop").click(position={"x": 15, "y": 15})
+    page.wait_for_timeout(1000)
+    assert not dialog.is_visible(), "clicking away closes it"
+
+    page.click("#help-btn")
+    page.wait_for_timeout(800)
+    page.click("#help-close")
+    page.wait_for_timeout(1000)
+    assert not dialog.is_visible(), "and so does the close button"
+    assert errors_on(page) == []
+
+
+def test_the_help_text_is_one_text_shown_twice(page: Page) -> None:
+    """The same words, in two places, and nothing to keep in step.
+
+    The sidebar panel stayed as asked, so the dialog repeats it - and two
+    copies of a paragraph drift until one of them is wrong.
+
+    Both are rendered from one function, and this is what holds that: the
+    dialog and the panel have to say the same thing.
+    """
+    page.locator("#help-panel summary").click()
+    page.wait_for_timeout(800)
+    in_sidebar = " ".join(page.locator("#help-body").inner_text().split())
+
+    page.click("#help-btn")
+    page.wait_for_timeout(1000)
+    in_dialog = " ".join(page.locator("#help-dialog-body").inner_text().split())
+
+    assert in_sidebar == in_dialog, "the two renderings have drifted apart"
+    assert errors_on(page) == []
+
+
+def test_the_bar_puts_help_within_reach_of_the_right_edge(page: Page) -> None:
+    """Asked for: Help last, and the repository link beside it.
+
+    The two controls that lead *out* of the page sit together at the right
+    end, away from the ones that change what is on screen.
+    """
+    order = page.evaluate(
+        "() => [...document.querySelector('.topbar').children]"
+        ".map(n => n.id || n.className || n.tagName).filter(Boolean)"
+    )
+    assert order[-2:] == ["repo-link", "help-btn"], f"bar reads {order}"
+    assert errors_on(page) == []
