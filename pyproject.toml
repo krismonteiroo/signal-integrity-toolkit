@@ -110,7 +110,7 @@ ignore-names = ["S*", "Z*", "N*"]
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
 python_version = "3.12"
-files = ["src", "tests", "01__generate_datasets.py", "02__generate_docs_figures.py"]
+files = ["src", "tests", "01__generate_datasets.py", "04__generate_screenshots.py"]
 strict = true
 warn_unreachable = true
 pretty = true

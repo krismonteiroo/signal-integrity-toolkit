@@ -12,8 +12,8 @@ actually sit. The distance axis needs a propagation velocity the file does
 not carry, so it is a separate function taking the effective permittivity:
 the same assumption the geometry calculator already owns.
 
-The signal path (03_tdr_plan.md, followed stage by stage)
----------------------------------------------------------
+The signal path
+---------------
 DC synthesis → window → zero-pad → real IFFT → cumulative sum → impedance.
 Each stage is a pure function here, so each is testable alone.
 
