@@ -13,7 +13,7 @@ __version__ = "0.1.0"
 #: Kept here rather than read back from the installed metadata, so the
 #: credit line works the same whether the package was installed or is being
 #: run straight out of a checkout. It matches ``pyproject.toml``.
-__author__ = "Kristoffer Monteiro"
+__author__ = "krismonteiroo"
 __repository__ = "https://github.com/krismonteiroo/signal-integrity-toolkit"
 
 __all__ = ["__author__", "__repository__", "__version__"]

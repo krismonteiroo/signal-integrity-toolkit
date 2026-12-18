@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING, Any
 
 from dash import dcc, html
 
-from si_toolkit.gui.flags import flag_src
+from si_toolkit import __repository__
+from si_toolkit.gui.flags import flag_src, mark_src
 from si_toolkit.i18n import DEFAULT_LANGUAGE, Language, translate
 
 if TYPE_CHECKING:  # pragma: no cover - imported for type checking only
@@ -70,6 +71,17 @@ def topbar(language: Language = DEFAULT_LANGUAGE) -> html.Div:
             html.Span(translate("app.title", language), className="brand"),
             html.Span(translate("app.tagline", language), id="tagline", className="tagline"),
             html.Div(className="spacer"),
+            # A link, not a button: it leaves the page, and a middle click or
+            # a long press should offer what a link offers.
+            html.A(
+                html.Img(src=mark_src(), alt="GitHub"),
+                href=__repository__,
+                target="_blank",
+                rel="noopener noreferrer",
+                className="markbtn",
+                title=translate("about.repository", language),
+                id="repo-link",
+            ),
             html.Button(translate("app.refresh", language), id="refresh", n_clicks=0),
             *[
                 html.Button(

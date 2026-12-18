@@ -224,5 +224,7 @@ Version 0.1.0, and honest about it:
 MIT. See `LICENSE`.
 
 <p align="center">
-  <sub>Built by <a href="https://github.com/krismonteiroo">Kristoffer Monteiro</a> — RF and signal integrity engineering.</sub>
+  <sub>Built by <a href="https://github.com/krismonteiroo">krismonteiroo</a> — RF and signal integrity engineering.<br>
+  Written with AI assistance; the physics, the conventions and every
+  engineering decision are the author's, and the tests are what settle them.</sub>
 </p>
